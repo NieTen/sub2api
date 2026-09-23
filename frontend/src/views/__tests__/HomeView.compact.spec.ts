@@ -3,7 +3,8 @@ import { mount, RouterLinkStub } from '@vue/test-utils'
 
 import HomeView from '../HomeView.vue'
 
-const { appStore, authStore } = vi.hoisted(() => ({
+const { appStore, authStore, route } = vi.hoisted(() => ({
+  route: { query: {} as Record<string, string> },
   appStore: {
     cachedPublicSettings: {} as Record<string, unknown>,
     siteName: 'Fallback site',
@@ -23,6 +24,11 @@ const { appStore, authStore } = vi.hoisted(() => ({
 vi.mock('@/stores', () => ({
   useAppStore: () => appStore,
   useAuthStore: () => authStore,
+}))
+
+vi.mock('vue-router', async (importOriginal) => ({
+  ...await importOriginal<typeof import('vue-router')>(),
+  useRoute: () => route,
 }))
 
 vi.mock('vue-i18n', async (importOriginal) => {
@@ -57,6 +63,7 @@ function compactDestination(wrapper: ReturnType<typeof mountHome>) {
 
 describe('HomeView compact mode', () => {
   beforeEach(() => {
+    route.query = {}
     authStore.isAuthenticated = false
     authStore.isAdmin = false
     authStore.user = null
@@ -107,7 +114,24 @@ describe('HomeView compact mode', () => {
     const wrapper = mountHome(settings)
 
     expect(wrapper.find('[data-testid="compact-home"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="brand-home"]').attributes('src')).toBe('/i2.html')
+    expect(wrapper.find('.terminal-container').exists()).toBe(false)
+  })
+
+  it('保留经典首页查询入口', () => {
+    route.query = { view: 'classic' }
+    const wrapper = mountHome()
+
     expect(wrapper.find('.terminal-container').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="brand-home"]').exists()).toBe(false)
+  })
+
+  it('经典首页查询参数不覆盖管理员配置的紧凑首页', () => {
+    route.query = { view: 'classic' }
+    const wrapper = mountHome({ compact_home_enabled: true })
+
+    expect(wrapper.find('[data-testid="compact-home"]').exists()).toBe(true)
+    expect(wrapper.find('.terminal-container').exists()).toBe(false)
   })
 
   it('links unauthenticated visitors to login', () => {

@@ -6589,6 +6589,8 @@
             </div>
           </div>
 
+          <HomeModelsEditor />
+
           <!-- Custom Menu Items -->
           <div class="card">
             <div
@@ -8750,6 +8752,7 @@ import ProxySelector from "@/components/common/ProxySelector.vue";
 import ImageUpload from "@/components/common/ImageUpload.vue";
 import BackupSettings from "@/views/admin/BackupView.vue";
 import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue";
+import HomeModelsEditor from "@/views/admin/settings/HomeModelsEditor.vue";
 import OpenAIFastPolicyUserSelector from "@/views/admin/settings/OpenAIFastPolicyUserSelector.vue";
 import { useClipboard } from "@/composables/useClipboard";
 import {

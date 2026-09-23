@@ -558,6 +558,7 @@ function mountView() {
         ProxySelector: true,
         ImageUpload: ImageUploadStub,
         BackupSettings: true,
+        HomeModelsEditor: true,
       },
     },
   });
