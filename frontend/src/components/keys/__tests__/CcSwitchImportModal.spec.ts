@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import CcSwitchImportModal from '../CcSwitchImportModal.vue'
-import { CC_SWITCH_USAGE_SCRIPT } from '@/utils/ccswitchImport'
+import { CC_SWITCH_USAGE_SCRIPT, OPENAI_CC_SWITCH_CODEX_MODEL } from '@/utils/ccswitchImport'
 import type { GroupPlatform } from '@/types'
 
 vi.mock('vue-i18n', () => ({
@@ -119,7 +119,7 @@ describe('CC Switch 目标选择', () => {
   })
 
   it.each([
-    ['openai', 'codex', 'https://api.example.com', 'gpt-5.5'],
+    ['openai', 'codex', 'https://api.example.com', OPENAI_CC_SWITCH_CODEX_MODEL],
     ['grok', 'grokbuild', 'https://api.example.com/v1', 'grok-4.5'],
     ['gemini', 'gemini', 'https://api.example.com', null]
   ] as const)('%s 保留原导入目标、端点和模型', async (platform, app, endpoint, model) => {

@@ -217,23 +217,25 @@
               <div class="flex items-center gap-1.5">
                 <span class="text-gray-500 dark:text-gray-400">{{ t('keys.today') }}:</span>
                 <span
-                  v-if="usageLoading && !usageStats[row.id]"
+                  v-if="usageLoading"
                   data-test="usage-pending"
                   class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
                 />
-                <span v-else class="font-medium text-gray-900 dark:text-white">
-                  ${{ (usageStats[row.id]?.today_actual_cost ?? 0).toFixed(4) }}
+                <span v-else-if="usageStats[row.id]" class="font-medium text-gray-900 dark:text-white">
+                  ${{ usageStats[row.id].today_actual_cost.toFixed(4) }}
                 </span>
+                <span v-else :title="t('usage.statsUnavailable')">—</span>
               </div>
               <div class="mt-0.5 flex items-center gap-1.5">
                 <span class="text-gray-500 dark:text-gray-400">{{ t('keys.total') }}:</span>
                 <span
-                  v-if="usageLoading && !usageStats[row.id]"
+                  v-if="usageLoading"
                   class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
                 />
-                <span v-else class="font-medium text-gray-900 dark:text-white">
-                  ${{ (usageStats[row.id]?.total_actual_cost ?? 0).toFixed(4) }}
+                <span v-else-if="usageStats[row.id]" class="font-medium text-gray-900 dark:text-white">
+                  ${{ usageStats[row.id].total_actual_cost.toFixed(4) }}
                 </span>
+                <span v-else :title="t('usage.statsUnavailable')">—</span>
               </div>
               <!-- Quota progress (if quota is set) -->
               <div v-if="row.quota > 0" class="mt-1.5">
@@ -1098,7 +1100,7 @@
     <QuickSetupModal :show="showQuickSetup" :key-info="selectedKey" :keys="apiKeys" :base-url="resolvedApiBaseUrl" :site-name="publicSettings?.site_name || 'Sub2API'" :hide-ccs-import="publicSettings?.hide_ccs_import_button || false" @close="closeQuickSetup" @select-key="selectQuickSetupKey" @open-native="openQuickSetupNative" />
 
     <CcSwitchImportModal
-      :show="showCcsClientSelect"
+      :show="showCcsClientSelect && !selectingCodexTransport"
       :api-key="pendingCcsRow?.key || ''"
       :base-url="resolvedApiBaseUrl"
       :platform="pendingCcsRow?.group?.platform || null"
@@ -1106,6 +1108,36 @@
       :claude-code-only="pendingCcsRow?.group?.claude_code_only || false"
       @close="closeCcsClientSelect"
     />
+
+    <BaseDialog
+      :show="showCcsClientSelect && selectingCodexTransport"
+      :title="t('keys.ccsClientSelect.transportTitle')"
+      width="narrow"
+      @close="closeCcsClientSelect"
+    >
+      <div class="space-y-4">
+        <div class="grid grid-cols-2 gap-3">
+          <button
+            v-for="option in codexTransportOptions"
+            :key="option.clientType"
+            type="button"
+            @click="importCodexToCcswitch(option.clientType)"
+            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
+          >
+            <Icon name="terminal" size="xl" class="text-gray-600 dark:text-gray-400" />
+            <span class="font-medium text-gray-900 dark:text-white">{{ t(`keys.ccsClientSelect.${option.label}`) }}</span>
+            <span class="text-xs text-gray-500 dark:text-gray-400">{{ t(`keys.ccsClientSelect.${option.label}Desc`) }}</span>
+          </button>
+        </div>
+      </div>
+      <template #footer>
+        <div class="flex justify-end">
+          <button @click="closeCcsClientSelect" class="btn btn-secondary">
+            {{ t('common.cancel') }}
+          </button>
+        </div>
+      </template>
+    </BaseDialog>
 
     <!-- Group Selector Dropdown (Teleported to body to avoid overflow clipping) -->
     <Teleport to="body">
@@ -1213,6 +1245,7 @@ import { maskApiKey } from '@/utils/maskApiKey'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { platformBadgeLightClass } from '@/utils/platformColors'
 import { KEY_GROUP_PROVIDERS, KEY_GROUP_PROVIDER_ICONS, getKeyGroupProvider, type KeyGroupProvider } from '@/utils/keyGroupProviders'
+import { CC_SWITCH_USAGE_SCRIPT, buildCcSwitchImportDeeplink, type CcSwitchClientType } from '@/utils/ccswitchImport'
 
 // Helper to format date for datetime-local input
 const formatDateTimeLocal = (isoDate: string): string => {
@@ -1384,6 +1417,11 @@ const showQuickSetup = ref(false)
 const showCcsClientSelect = ref(false)
 const showColumnDropdown = ref(false)
 const pendingCcsRow = ref<ApiKey | null>(null)
+const selectingCodexTransport = computed(() => showCcsClientSelect.value && pendingCcsRow.value?.group?.platform === 'openai')
+const codexTransportOptions = [
+  { clientType: 'codex-http', label: 'codexHttp' },
+  { clientType: 'codex-websocket', label: 'codexWebSocket' }
+] as const
 const selectedKey = ref<ApiKey | null>(null)
 const copiedKeyId = ref<number | null>(null)
 const groupSelectorKeyId = ref<number | null>(null)
@@ -1569,6 +1607,7 @@ const loadApiKeys = async () => {
   abortController = controller
   const { signal } = controller
   loading.value = true
+  usageStats.value = {}
   usageLoading.value = false
   try {
     // Build filters
@@ -2036,6 +2075,27 @@ const importToCcswitch = (row: ApiKey) => {
   }
   pendingCcsRow.value = row
   showCcsClientSelect.value = true
+}
+
+function importCodexToCcswitch(clientType: CcSwitchClientType) {
+  const row = pendingCcsRow.value
+  if (!row) return
+  try {
+    const deeplink = buildCcSwitchImportDeeplink({
+      baseUrl: resolvedApiBaseUrl.value,
+      platform: row.group?.platform || 'openai',
+      clientType,
+      providerName: (publicSettings.value?.site_name || 'sub2api').trim() || 'sub2api',
+      apiKey: row.key,
+      usageScript: CC_SWITCH_USAGE_SCRIPT
+    })
+    window.open(deeplink, '_self')
+    appStore.showSuccess(t('keys.ccsClientSelect.importRequested'))
+  } catch {
+    appStore.showError(t('keys.ccsClientSelect.launchFailed'))
+  } finally {
+    closeCcsClientSelect()
+  }
 }
 
 const closeCcsClientSelect = () => {

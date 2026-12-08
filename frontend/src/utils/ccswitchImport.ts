@@ -13,7 +13,7 @@ export type { CcSwitchTargetApp } from './keySetupClients'
 export const OPENAI_CC_SWITCH_CODEX_MODEL = 'gpt-6.1-sol'
 export const GROK_CC_SWITCH_MODEL = 'grok-4.5'
 
-export type CcSwitchClientType = 'claude' | 'claude-desktop' | 'gemini'
+export type CcSwitchClientType = 'claude' | 'claude-desktop' | 'gemini' | 'codex-http' | 'codex-websocket'
 
 export const CC_SWITCH_DESKTOP_GUIDE_URL = 'https://github.com/farion1231/cc-switch/blob/v3.20.4/docs/user-manual/zh/2-providers/2.6-claude-desktop.md'
 
@@ -79,11 +79,14 @@ export function resolveCcSwitchImportConfig(
   if (platform === 'typesafe') throw new Error('TypeSafe 仅支持 System One 原生配置，无法导入 CC Switch')
   // CC Switch v3.20.4 未开放 Desktop 深链，不能把 Desktop 静默改为 Claude Code。
   if (clientType === 'claude-desktop') throw new Error('CC Switch 不支持 Claude Desktop 的直接导入，请在 Desktop 面板添加自定义供应商')
+  const endpointClient: KeySetupClient = clientType === 'codex-http' || clientType === 'codex-websocket'
+    ? 'codex'
+    : clientType
   switch (platform || 'anthropic') {
     case 'antigravity':
       return {
         app: clientType === 'gemini' ? 'gemini' : 'claude',
-        endpoint: normalizeKeySetupEndpoint(baseUrl, platform, clientType)
+        endpoint: normalizeKeySetupEndpoint(baseUrl, platform, endpointClient)
       }
     case 'openai':
       return {
@@ -172,6 +175,9 @@ export function buildCcSwitchImportDeeplink(input: CcSwitchImportDeeplinkInput):
   if (config.app === 'codex') {
     // CC Switch's embedded-config import preserves provider auth and headers.
     // It deliberately leaves global [features] settings to the user.
+    const transport = input.clientType === 'codex-http' || input.clientType === 'codex-websocket'
+      ? `supports_websockets = ${input.clientType === 'codex-websocket'}\n`
+      : ''
     const codexConfig = `model_provider = "sub2api"
 ${config.model ? `model = ${JSON.stringify(config.model)}\n` : ''}web_search = "live"
 
@@ -179,7 +185,7 @@ ${config.model ? `model = ${JSON.stringify(config.model)}\n` : ''}web_search = "
 name = "Sub2API"
 base_url = ${JSON.stringify(config.endpoint)}
 wire_api = "responses"
-${buildCodexApiKeyAuthConfig(input.apiKey)}
+${transport}${buildCodexApiKeyAuthConfig(input.apiKey)}
 `
     const payload = JSON.stringify({ config: codexConfig })
     const bytes = new TextEncoder().encode(payload)

@@ -20,6 +20,11 @@ on:
         required: false
         type: boolean
         default: false
+      allow_version_mismatch:
+        description: '重新发布 VERSION 文件早于标签的历史版本，默认仍要求标签与 VERSION 完全一致'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.repository }}
@@ -62,6 +67,7 @@ jobs:
         shell: bash
         env:
           REQUESTED_REF: ${{ inputs.tag || github.ref_name }}
+          ALLOW_VERSION_MISMATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_version_mismatch == true }}
         run: |
           set -euo pipefail
           RELEASE_TAG="$REQUESTED_REF"
@@ -77,8 +83,11 @@ jobs:
           display_version="${RELEASE_TAG#v}"
           version_file="$(tr -d '\r\n' < backend/cmd/server/VERSION)"
           if [[ "$version_file" != "$display_version" ]]; then
-            echo "VERSION 文件为 $version_file，但发布标签为 $display_version" >&2
-            exit 1
+            if [[ "$ALLOW_VERSION_MISMATCH" != true ]]; then
+              echo "VERSION 文件为 $version_file，但发布标签为 $display_version" >&2
+              exit 1
+            fi
+            echo "::warning::正在按明确指定的历史标签 $RELEASE_TAG 构建，VERSION 将由 release_matrix.py 覆写"
           fi
 
           IFS='.' read -r major minor patch custom <<< "$display_version"
@@ -136,10 +145,12 @@ jobs:
         id: plan
         env:
           REQUESTED_REF: ${{ inputs.tag || github.ref_name }}
+          ALLOW_VERSION_MISMATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_version_mismatch == true }}
         run: |
           args=(--ref "$REQUESTED_REF")
           if [[ "$SIMPLE_RELEASE" == true ]]; then args+=(--simple); fi
           if [[ "$DRY_RUN" == true ]]; then args+=(--dry-run); fi
+          if [[ "$ALLOW_VERSION_MISMATCH" == true ]]; then args+=(--allow-version-mismatch); fi
           python "$RUNNER_TEMP/release-tools/release_matrix.py" plan "${args[@]}"
       - uses: actions/upload-artifact@v7
         with:
