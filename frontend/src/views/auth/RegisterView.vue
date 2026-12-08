@@ -1,68 +1,36 @@
 <template>
-  <AuthLayout mode="split">
+  <AuthLayout mode="split" active-page="register" :show-registration="settingsLoaded && registrationEnabled">
     <template #aside>
-      <div class="space-y-6 text-center lg:text-left">
-        <div
-          class="inline-flex items-center gap-2 rounded-full border border-primary-200 bg-white/80 px-4 py-2 text-xs font-semibold text-primary-700 shadow-sm shadow-primary-500/10 dark:border-primary-500/20 dark:bg-dark-900/70 dark:text-primary-300"
-        >
-          <Icon name="shield" size="sm" class="text-primary-500" />
-          {{ t('auth.splitBadge') }}
-        </div>
-
-        <div class="space-y-4">
-          <h1 class="text-4xl font-semibold tracking-tight text-slate-900 sm:text-5xl dark:text-white">
-            {{ t('auth.signUp') }} {{ siteName }}
-          </h1>
-          <p class="max-w-2xl text-base leading-7 text-slate-600 dark:text-dark-300">
-            {{ t('auth.registerHeroDescription') }}
-          </p>
-        </div>
-
-        <div class="grid gap-4 sm:grid-cols-3">
-          <div
-            class="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-[0_8px_24px_rgba(15,23,42,0.08)] dark:border-dark-700/70 dark:bg-dark-900/80"
-          >
-            <div
-              class="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300"
-            >
-              <Icon name="shield" size="md" />
-            </div>
-            <p class="mt-3 text-sm font-semibold text-slate-900 dark:text-white">
+      <div>
+        <p class="auth-kicker">{{ siteName }} · {{ t('auth.workspaceKicker') }}</p>
+        <h1 class="mt-3 text-4xl font-bold text-gray-900 dark:text-white">
+          {{ t('auth.codingAccessTitle') }}
+        </h1>
+        <p class="mt-4 text-base leading-7 text-gray-600 dark:text-dark-300">
+          {{ t('auth.registerHeroDescription') }}
+        </p>
+        <div class="mt-8 grid grid-cols-3 gap-3">
+          <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-dark-700 dark:bg-dark-900">
+            <p class="text-sm font-semibold text-gray-900 dark:text-white">
               {{ t('auth.registerFeatureOneTitle') }}
             </p>
-            <p class="mt-1 text-xs leading-5 text-slate-500 dark:text-dark-400">
+            <p class="mt-1 text-xs leading-5 text-gray-500 dark:text-dark-400">
               {{ t('auth.registerFeatureOneDesc') }}
             </p>
           </div>
-
-          <div
-            class="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-[0_8px_24px_rgba(15,23,42,0.08)] dark:border-dark-700/70 dark:bg-dark-900/80"
-          >
-            <div
-              class="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300"
-            >
-              <Icon name="mail" size="md" />
-            </div>
-            <p class="mt-3 text-sm font-semibold text-slate-900 dark:text-white">
+          <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-dark-700 dark:bg-dark-900">
+            <p class="text-sm font-semibold text-gray-900 dark:text-white">
               {{ t('auth.registerFeatureTwoTitle') }}
             </p>
-            <p class="mt-1 text-xs leading-5 text-slate-500 dark:text-dark-400">
+            <p class="mt-1 text-xs leading-5 text-gray-500 dark:text-dark-400">
               {{ t('auth.registerFeatureTwoDesc') }}
             </p>
           </div>
-
-          <div
-            class="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-[0_8px_24px_rgba(15,23,42,0.08)] dark:border-dark-700/70 dark:bg-dark-900/80"
-          >
-            <div
-              class="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300"
-            >
-              <Icon name="globe" size="md" />
-            </div>
-            <p class="mt-3 text-sm font-semibold text-slate-900 dark:text-white">
+          <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-dark-700 dark:bg-dark-900">
+            <p class="text-sm font-semibold text-gray-900 dark:text-white">
               {{ t('auth.registerFeatureThreeTitle') }}
             </p>
-            <p class="mt-1 text-xs leading-5 text-slate-500 dark:text-dark-400">
+            <p class="mt-1 text-xs leading-5 text-gray-500 dark:text-dark-400">
               {{ t('auth.registerFeatureThreeDesc') }}
             </p>
           </div>
@@ -71,17 +39,29 @@
     </template>
 
     <div class="space-y-6">
-      <!-- Title -->
+      <!-- 表单标题 -->
       <div class="text-center">
-        <h2 class="text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
+        <h2 class="text-2xl font-bold text-gray-900 dark:text-white">
           {{ t('auth.signUp') }} {{ siteName }}
         </h2>
-        <p class="mt-3 text-sm text-gray-500 dark:text-dark-400">
-          {{ t('auth.signUpToStart', { siteName }) }}
+        <p class="mt-2 text-sm leading-6 text-gray-500 dark:text-dark-400">
+          {{ t(emailVerifyEnabled ? 'auth.registerEmailVerificationDescription' : 'auth.registerAccountDescription') }}
         </p>
       </div>
+      <div v-if="settingsLoaded && registrationEnabled" class="auth-registration-benefits grid gap-2 text-xs sm:grid-cols-3">
+        <span>{{ t('auth.registerBenefitModels') }}</span>
+        <span>{{ t('auth.registerBenefitKeys') }}</span>
+        <span>{{ t('auth.registerBenefitUsage') }}</span>
+      </div>
 
-      <!-- Registration Disabled Message -->
+      <div v-if="settingsLoadFailed" role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
+        <p>{{ t('auth.registrationSettingsLoadFailed') }}</p>
+        <button type="button" data-testid="retry-registration-settings" class="mt-2 font-semibold underline" @click="loadRegistrationSettings">
+          {{ t('auth.retryRegistrationSettings') }}
+        </button>
+      </div>
+
+      <!-- 注册开关提示 -->
       <div
         v-if="!registrationEnabled && settingsLoaded"
         class="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-800/50 dark:bg-amber-900/20"
@@ -146,7 +126,9 @@
               type="button"
               :disabled="registrationActionDisabled"
               @click="showPassword = !showPassword"
-              class="absolute inset-y-0 right-0 flex items-center pr-3.5 text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-dark-300"
+              :aria-label="t(showPassword ? 'auth.hidePassword' : 'auth.showPassword')"
+              :aria-pressed="showPassword"
+              class="absolute inset-y-0 right-0 flex min-w-11 items-center justify-center rounded-lg text-gray-500 transition-colors hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-dark-400 dark:hover:text-dark-200"
             >
               <Icon v-if="showPassword" name="eyeOff" size="md" />
               <Icon v-else name="eye" size="md" />
@@ -155,6 +137,71 @@
           <p class="input-hint">
             {{ t('auth.passwordHint') }}
           </p>
+        </div>
+
+        <!-- Confirm Password Input -->
+        <div>
+          <label for="confirmPassword" class="input-label">
+            {{ t('auth.confirmPassword') }}
+          </label>
+          <div class="relative">
+            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
+              <Icon name="lock" size="md" class="text-gray-400 dark:text-dark-500" />
+            </div>
+            <input
+              id="confirmPassword"
+              v-model="confirmPassword"
+              :type="showConfirmPassword ? 'text' : 'password'"
+              required
+              autocomplete="new-password"
+              :disabled="registrationActionDisabled"
+              class="input pl-11 pr-11"
+              :class="{ 'input-error': errors.confirmPassword }"
+              :placeholder="t('auth.confirmPasswordPlaceholder')"
+            />
+            <button
+              type="button"
+              :disabled="registrationActionDisabled"
+              @click="showConfirmPassword = !showConfirmPassword"
+              class="absolute inset-y-0 right-0 flex min-w-11 items-center justify-center rounded-lg text-gray-500 transition-colors hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-dark-400 dark:hover:text-dark-200"
+            >
+              <Icon v-if="showConfirmPassword" name="eyeOff" size="md" />
+              <Icon v-else name="eye" size="md" />
+            </button>
+          </div>
+        </div>
+
+        <!-- 邮箱验证码与注册信息在同一页提交 -->
+        <div v-if="emailVerifyEnabled">
+          <label for="verify_code" class="input-label">{{ t('auth.verificationCode') }}</label>
+          <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <input
+              id="verify_code"
+              v-model="verifyCode"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              pattern="[0-9]{6}"
+              required
+              :disabled="registrationActionDisabled"
+              :aria-invalid="!!errors.verify_code"
+              aria-describedby="verify-code-hint"
+              class="input min-w-0 text-center font-mono tracking-[0.2em]"
+              :class="{ 'input-error': errors.verify_code }"
+              placeholder="000000"
+            />
+            <button
+              type="button"
+              data-testid="send-register-code"
+              :disabled="registrationActionDisabled || countdown > 0 || (turnstileEnabled && !turnstileToken)"
+              class="btn btn-secondary whitespace-nowrap px-3 text-sm"
+              @click="handleSendCode"
+            >
+              {{ isSendingCode ? t('auth.sendingCode') : countdown > 0 ? t('auth.resendCountdown', { countdown }) : codeSent ? t('auth.resendCode') : t('auth.sendCode') }}
+            </button>
+          </div>
+          <p id="verify-code-hint" class="input-hint">{{ t('auth.verificationCodeHint') }}</p>
         </div>
 
         <!-- Invitation Code Input (Required when enabled) -->
@@ -304,11 +351,13 @@
           @open="showAgreementModal = true"
         />
 
+        <p v-if="errorMessage" role="alert" class="whitespace-pre-wrap break-words text-sm text-red-600 dark:text-red-400">{{ errorMessage }}</p>
+
         <!-- Submit Button -->
         <button
           type="submit"
-          :disabled="registrationActionDisabled || (turnstileEnabled && !turnstileToken)"
-          class="btn btn-primary w-full"
+          :disabled="registrationActionDisabled || (!emailVerifyEnabled && turnstileEnabled && !turnstileToken)"
+          class="auth-submit btn btn-primary w-full"
         >
           <svg
             v-if="isLoading"
@@ -335,7 +384,7 @@
             isLoading
               ? t('auth.processing')
               : emailVerifyEnabled
-                ? t('auth.continue')
+                ? t('auth.verifyAndCreate')
                 : t('auth.createAccount')
           }}
         </button>
@@ -354,6 +403,7 @@
         <EmailOAuthButtons
           :disabled="registrationActionDisabled"
           :aff-code="formData.aff_code"
+          :promo-code="formData.promo_code"
           :github-enabled="githubOAuthEnabled"
           :google-enabled="googleOAuthEnabled"
           :show-divider="false"
@@ -364,6 +414,7 @@
           v-if="linuxdoOAuthEnabled"
           :disabled="registrationActionDisabled"
           :aff-code="formData.aff_code"
+          :promo-code="formData.promo_code"
           :show-divider="false"
           @start="handleOAuthStart"
         />
@@ -391,7 +442,7 @@
         {{ t('auth.alreadyHaveAccount') }}
         <router-link
           to="/login"
-          class="font-medium text-primary-600 transition-colors hover:text-primary-500 dark:text-primary-400 dark:hover:text-primary-300"
+          class="auth-link font-medium transition-colors"
         >
           {{ t('auth.signIn') }}
         </router-link>
@@ -416,6 +467,7 @@ import { useAuthStore, useAppStore } from '@/stores'
 import {
   buildOAuthLoginStartURL,
   getPublicSettings,
+  sendVerifyCode,
   isWeChatWebOAuthEnabled,
   startOAuthLogin,
   type OAuthLoginStart,
@@ -450,13 +502,28 @@ const appStore = useAppStore()
 
 const isLoading = ref<boolean>(false)
 const settingsLoaded = ref<boolean>(false)
+const settingsLoadFailed = ref(false)
 const errorMessage = ref<string>('')
 const showPassword = ref<boolean>(false)
+const showConfirmPassword = ref<boolean>(false)
+const confirmPassword = ref('')
+const verifyCode = ref('')
+const isSendingCode = ref(false)
+const codeSent = ref(false)
+const countdown = ref(0)
+let countdownTimer: ReturnType<typeof setInterval> | null = null
+let disposed = false
 
 // Public settings
 const registrationEnabled = ref<boolean>(true)
-const emailVerifyEnabled = ref<boolean>(false)
-const promoCodeEnabled = ref<boolean>(true)
+const emailVerifyEnabled = ref(appStore.cachedPublicSettings?.email_verify_enabled === true)
+// Public settings are injected into the app store before Vue mounts. Use that
+// value for the first render so a disabled promo-code field never flashes
+// while the async settings request is still in flight. If injection is
+// unavailable, fail closed until the request explicitly enables the field.
+const promoCodeEnabled = ref<boolean>(
+  appStore.cachedPublicSettings?.promo_code_enabled === true
+)
 const invitationCodeEnabled = ref<boolean>(false)
 const affiliateEnabled = ref<boolean>(false)
 const turnstileEnabled = ref<boolean>(false)
@@ -468,7 +535,7 @@ const aliyunCaptchaEnabled = ref<boolean>(false)
 const aliyunCaptchaSceneId = ref<string>('')
 const aliyunCaptchaPrefix = ref<string>('')
 const aliyunCaptchaRegion = ref<string>('cn')
-const siteName = ref<string>('Sub2API')
+const siteName = ref<string>(appStore.cachedPublicSettings?.site_name || appStore.siteName || 'Sub2API')
 const linuxdoOAuthEnabled = ref<boolean>(false)
 const wechatOAuthEnabled = ref<boolean>(false)
 const oidcOAuthEnabled = ref<boolean>(false)
@@ -537,6 +604,8 @@ const formData = reactive({
 const errors = reactive({
   email: '',
   password: '',
+  confirmPassword: '',
+  verify_code: '',
   turnstile: '',
   invitation_code: ''
 })
@@ -544,6 +613,8 @@ const errors = reactive({
 const validationToastMessage = computed(() =>
   errors.email ||
   errors.password ||
+  errors.confirmPassword ||
+  errors.verify_code ||
   (invitationValidation.invalid ? invitationValidation.message : '') ||
   errors.invitation_code ||
   (promoValidation.invalid ? promoValidation.message : '') ||
@@ -565,7 +636,7 @@ const agreementGateActive = computed(
 )
 
 const registrationActionDisabled = computed(
-  () => isLoading.value || !settingsLoaded.value || agreementGateActive.value
+  () => isLoading.value || isSendingCode.value || !settingsLoaded.value || !registrationEnabled.value || agreementGateActive.value
 )
 
 watch(validationToastMessage, (value, previousValue) => {
@@ -586,9 +657,17 @@ function syncAffiliateReferralCode(): string {
 
 onMounted(async () => {
   syncAffiliateReferralCode()
+  await loadRegistrationSettings()
+})
 
+async function loadRegistrationSettings(): Promise<void> {
+  settingsLoaded.value = false
+  settingsLoadFailed.value = false
   try {
     const settings = await getPublicSettings()
+    if (typeof settings.registration_enabled !== 'boolean' || typeof settings.email_verify_enabled !== 'boolean') {
+      throw new Error('注册设置缺少必要字段')
+    }
     registrationEnabled.value = settings.registration_enabled
     emailVerifyEnabled.value = settings.email_verify_enabled
     promoCodeEnabled.value = settings.promo_code_enabled
@@ -626,13 +705,18 @@ onMounted(async () => {
       }
     }
     syncAffiliateReferralCode()
-  } catch (error) {
-    console.error('Failed to load public settings:', error)
-    loginAgreementEnabled.value = false
-    agreementAccepted.value = true
-  } finally {
     settingsLoaded.value = true
+  } catch (error) {
+    console.error('加载注册设置失败：', error)
+    settingsLoadFailed.value = true
   }
+}
+
+watch(() => formData.email, () => {
+  verifyCode.value = ''
+  codeSent.value = false
+  errors.verify_code = ''
+  errorMessage.value = ''
 })
 
 watch(
@@ -643,6 +727,8 @@ watch(
 )
 
 onUnmounted(() => {
+  disposed = true
+  if (countdownTimer) clearInterval(countdownTimer)
   if (promoValidateTimeout) {
     clearTimeout(promoValidateTimeout)
   }
@@ -763,7 +849,7 @@ async function validatePromoCodeDebounced(code: string): Promise<void> {
     console.error('Failed to validate promo code:', error)
     promoValidation.valid = false
     promoValidation.invalid = true
-    promoValidation.message = t('auth.promoCodeInvalid')
+    promoValidation.message = buildRegistrationErrorMessage(error, t('auth.promoCodeInvalid'))
   } finally {
     promoValidating.value = false
   }
@@ -826,10 +912,10 @@ async function validateInvitationCodeDebounced(code: string): Promise<void> {
       invitationValidation.invalid = true
       invitationValidation.message = getInvitationErrorMessage(result.error_code)
     }
-  } catch {
+  } catch (error) {
     invitationValidation.valid = false
     invitationValidation.invalid = true
-    invitationValidation.message = t('auth.invitationCodeInvalid')
+    invitationValidation.message = buildRegistrationErrorMessage(error, t('auth.invitationCodeInvalid'))
   } finally {
     invitationValidating.value = false
   }
@@ -912,12 +998,7 @@ async function handleOAuthStart(request: OAuthLoginStart): Promise<void> {
     )
     window.location.href = result.authorize_url
   } catch (error: unknown) {
-    errorMessage.value = extractI18nErrorMessage(
-      error,
-      t,
-      'auth.errors',
-      t('auth.turnstileFailed')
-    )
+    errorMessage.value = buildRegistrationErrorMessage(error, t('auth.turnstileFailed'))
     appStore.showError(errorMessage.value)
   } finally {
     resetCaptchaProof()
@@ -948,14 +1029,28 @@ function buildEmailSuffixNotAllowedMessage(): string {
   })
 }
 
-function validateForm(): boolean {
-  // Reset errors
+function validateRegistrationEmail(): boolean {
   errors.email = ''
+  if (!formData.email.trim()) {
+    errors.email = t('auth.emailRequired')
+  } else if (!validateEmail(formData.email.trim())) {
+    errors.email = t('auth.invalidEmail')
+  } else if (
+    !emailDomainQuotaEnabled.value &&
+    !isRegistrationEmailSuffixAllowed(formData.email, registrationEmailSuffixWhitelist.value)
+  ) {
+    // 域名限量注册关闭时保持严格白名单预检；开启时交给后端按域名额度判定
+    errors.email = buildEmailSuffixNotAllowedMessage()
+  }
+  return !errors.email
+}
+
+function validateForm(): boolean {
   errors.password = ''
+  errors.confirmPassword = ''
+  errors.verify_code = ''
   errors.turnstile = ''
   errors.invitation_code = ''
-
-  let isValid = true
 
   if (agreementGateActive.value) {
     appStore.showWarning(t('legal.loginAgreementPrompt.registerRequiredWarning'))
@@ -965,21 +1060,7 @@ function validateForm(): boolean {
     return false
   }
 
-  // Email validation
-  if (!formData.email.trim()) {
-    errors.email = t('auth.emailRequired')
-    isValid = false
-  } else if (!validateEmail(formData.email)) {
-    errors.email = t('auth.invalidEmail')
-    isValid = false
-  } else if (
-    !emailDomainQuotaEnabled.value &&
-    !isRegistrationEmailSuffixAllowed(formData.email, registrationEmailSuffixWhitelist.value)
-  ) {
-    // 域名限量注册关闭时保持严格白名单预检；开启时交给后端按域名额度判定
-    errors.email = buildEmailSuffixNotAllowedMessage()
-    isValid = false
-  }
+  let isValid = validateRegistrationEmail()
 
   // Password validation
   if (!formData.password) {
@@ -987,6 +1068,15 @@ function validateForm(): boolean {
     isValid = false
   } else if (formData.password.length < 6) {
     errors.password = t('auth.passwordMinLength')
+    isValid = false
+  }
+
+  // Confirm password validation
+  if (!confirmPassword.value) {
+    errors.confirmPassword = t('auth.confirmPasswordRequired')
+    isValid = false
+  } else if (formData.password !== confirmPassword.value) {
+    errors.confirmPassword = t('auth.passwordsDoNotMatch')
     isValid = false
   }
 
@@ -998,8 +1088,18 @@ function validateForm(): boolean {
     }
   }
 
-  // Turnstile validation
-  if (turnstileEnabled.value && !turnstileToken.value) {
+  if (emailVerifyEnabled.value) {
+    if (!verifyCode.value.trim()) {
+      errors.verify_code = t('auth.codeRequired')
+      isValid = false
+    } else if (!/^\d{6}$/.test(verifyCode.value.trim())) {
+      errors.verify_code = t('auth.invalidCode')
+      isValid = false
+    }
+  }
+
+  // 邮箱验证码发送时已完成人机验证，提交注册时不重复使用票据。
+  if (!emailVerifyEnabled.value && turnstileEnabled.value && !turnstileToken.value) {
     errors.turnstile = t('auth.completeVerification')
     isValid = false
   }
@@ -1009,7 +1109,56 @@ function validateForm(): boolean {
 
 // ==================== Form Handlers ====================
 
+function startCodeCountdown(seconds: number): void {
+  if (countdownTimer) clearInterval(countdownTimer)
+  countdown.value = Number.isFinite(seconds) ? Math.max(0, Math.ceil(seconds)) : 60
+  const deadline = Date.now() + countdown.value * 1000
+  countdownTimer = setInterval(() => {
+    countdown.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+    if (countdown.value === 0 && countdownTimer) {
+      clearInterval(countdownTimer)
+      countdownTimer = null
+    }
+  }, 1000)
+}
+
+async function handleSendCode(): Promise<void> {
+  if (registrationActionDisabled.value || !emailVerifyEnabled.value || countdown.value > 0) return
+  errorMessage.value = ''
+  errors.turnstile = ''
+  if (!validateRegistrationEmail()) return
+  if (turnstileEnabled.value && !turnstileToken.value) {
+    errors.turnstile = t('auth.completeVerification')
+    return
+  }
+
+  isSendingCode.value = true
+  try {
+    if (!(await acquireActionProof())) return
+    if (disposed) return
+    const response = await sendVerifyCode({
+      email: formData.email.trim(),
+      turnstile_token:
+        turnstileEnabled.value || aliyunCaptchaEnabled.value ? turnstileToken.value : undefined,
+      tencent_captcha_ticket: tencentCaptchaEnabled.value ? turnstileToken.value : undefined,
+      tencent_captcha_randstr: tencentCaptchaEnabled.value ? tencentCaptchaRandstr.value : undefined
+    })
+    if (disposed) return
+    codeSent.value = true
+    startCodeCountdown(response.countdown)
+    appStore.showSuccess(t('auth.codeSentSuccess'))
+  } catch (error: unknown) {
+    errorMessage.value = buildRegistrationErrorMessage(error, t('auth.sendCodeFailed'))
+    appStore.showError(errorMessage.value)
+  } finally {
+    // 发送失败也可能已消耗一次性票据，重试必须重新获取。
+    if (captchaEnabled.value) resetCaptchaProof()
+    isSendingCode.value = false
+  }
+}
+
 async function handleRegister(): Promise<void> {
+  if (registrationActionDisabled.value) return
   // Clear previous error
   errorMessage.value = ''
 
@@ -1027,78 +1176,51 @@ async function handleRegister(): Promise<void> {
     }
     // If promo code is invalid, block submission
     if (promoValidation.invalid) {
-      errorMessage.value = t('auth.promoCodeInvalidCannotRegister')
+      errorMessage.value = promoValidation.message || t('auth.promoCodeInvalidCannotRegister')
       return
     }
   }
 
-  // Check invitation code validation status (if enabled and code provided)
-  if (invitationCodeEnabled.value) {
-    // If still validating, wait
-    if (invitationValidating.value) {
-      errorMessage.value = t('auth.invitationCodeValidating')
-      return
-    }
-    // If invitation code is invalid, block submission
-    if (invitationValidation.invalid) {
-      errorMessage.value = t('auth.invitationCodeInvalidCannotRegister')
-      return
-    }
-    // If invitation code is required but not validated yet
-    if (formData.invitation_code.trim() && !invitationValidation.valid) {
-      errorMessage.value = t('auth.invitationCodeValidating')
-      // Trigger validation
-      await validateInvitationCodeDebounced(formData.invitation_code.trim())
-      if (!invitationValidation.valid) {
-        errorMessage.value = t('auth.invitationCodeInvalidCannotRegister')
-        return
-      }
-    }
-  }
-
-  if (!(await acquireActionProof())) {
-    return
-  }
-
+  const requiresCaptcha = !emailVerifyEnabled.value
+  // 邀请码异步校验期间也锁定表单，避免更换邮箱或同时发送验证码。
   isLoading.value = true
 
   try {
+    if (invitationCodeEnabled.value) {
+      if (invitationValidating.value) {
+        errorMessage.value = t('auth.invitationCodeValidating')
+        return
+      }
+      if (invitationValidation.invalid) {
+        errorMessage.value = invitationValidation.message || t('auth.invitationCodeInvalidCannotRegister')
+        return
+      }
+      if (formData.invitation_code.trim() && !invitationValidation.valid) {
+        errorMessage.value = t('auth.invitationCodeValidating')
+        await validateInvitationCodeDebounced(formData.invitation_code.trim())
+        if (!invitationValidation.valid) {
+          errorMessage.value = invitationValidation.message || t('auth.invitationCodeInvalidCannotRegister')
+          return
+        }
+        errorMessage.value = ''
+      }
+    }
+    if (requiresCaptcha && !(await acquireActionProof())) return
+    if (disposed) return
     const affCode = formData.aff_code.trim() || loadAffiliateReferralCode()
     if (affCode) {
       formData.aff_code = affCode
     }
 
-    // If email verification is enabled, redirect to verification page
-    if (emailVerifyEnabled.value) {
-      // Store registration data in sessionStorage
-      sessionStorage.setItem(
-        'register_data',
-        JSON.stringify({
-          email: formData.email,
-          password: formData.password,
-          turnstile_token:
-            turnstileEnabled.value || aliyunCaptchaEnabled.value ? turnstileToken.value : undefined,
-          tencent_captcha_ticket: tencentCaptchaEnabled.value ? turnstileToken.value : undefined,
-          tencent_captcha_randstr: tencentCaptchaEnabled.value ? tencentCaptchaRandstr.value : undefined,
-          promo_code: formData.promo_code || undefined,
-          invitation_code: formData.invitation_code || undefined,
-          ...(affCode ? { aff_code: affCode } : {})
-        })
-      )
-
-      // Navigate to email verification page
-      await router.push('/email-verify')
-      return
-    }
-
-    // Otherwise, directly register
+    // 邮箱验证码与账号信息一起提交，不再暂存密码或跳转验证页。
     await authStore.register({
-      email: formData.email,
+      email: formData.email.trim(),
       password: formData.password,
+      ...(emailVerifyEnabled.value ? { verify_code: verifyCode.value.trim() } : {}),
       turnstile_token:
-        turnstileEnabled.value || aliyunCaptchaEnabled.value ? turnstileToken.value : undefined,
-      tencent_captcha_ticket: tencentCaptchaEnabled.value ? turnstileToken.value : undefined,
-      tencent_captcha_randstr: tencentCaptchaEnabled.value ? tencentCaptchaRandstr.value : undefined,
+        requiresCaptcha && (turnstileEnabled.value || aliyunCaptchaEnabled.value) ? turnstileToken.value : undefined,
+      tencent_captcha_ticket: requiresCaptcha && tencentCaptchaEnabled.value ? turnstileToken.value : undefined,
+      tencent_captcha_randstr: requiresCaptcha && tencentCaptchaEnabled.value ? tencentCaptchaRandstr.value : undefined,
       promo_code: formData.promo_code || undefined,
       invitation_code: formData.invitation_code || undefined,
       ...(affCode ? { aff_code: affCode } : {})
@@ -1111,13 +1233,17 @@ async function handleRegister(): Promise<void> {
     // Redirect to dashboard
     await router.push('/dashboard')
   } catch (error: unknown) {
+    // 兼容页面打开后后台才开启邮箱验证的情况，保留已填资料供继续验证。
+    if (extractApiErrorCode(error) === 'EMAIL_VERIFY_REQUIRED') {
+      emailVerifyEnabled.value = true
+    }
     // Handle registration error
     errorMessage.value = buildRegistrationErrorMessage(error, t('auth.registrationFailed'))
 
     // Also show error toast
     appStore.showError(errorMessage.value)
   } finally {
-    if (captchaEnabled.value) {
+    if (requiresCaptcha && captchaEnabled.value) {
       resetCaptchaProof()
     }
     isLoading.value = false
@@ -1125,14 +1251,60 @@ async function handleRegister(): Promise<void> {
 }
 
 function buildRegistrationErrorMessage(error: unknown, fallback: string): string {
-  if (extractApiErrorCode(error) === 'EMAIL_DOMAIN_REGISTRATION_LIMIT') {
-    return t('auth.emailDomainRegistrationLimit')
-  }
-  return buildAuthErrorMessage(error, { fallback })
+  return buildAuthErrorMessage(error, {
+    fallback: () => {
+      if (extractApiErrorCode(error) === 'EMAIL_VERIFY_REQUIRED') {
+        return t('auth.emailVerificationRequired')
+      }
+      if (extractApiErrorCode(error) === 'EMAIL_DOMAIN_REGISTRATION_LIMIT') {
+        return t('auth.emailDomainRegistrationLimit')
+      }
+      if (extractApiErrorCode(error) === 'EMAIL_BLOCKED') {
+        return t('auth.errors.EMAIL_BLOCKED')
+      }
+      return extractI18nErrorMessage(error, t, 'auth.errors', fallback)
+    }
+  })
 }
 </script>
 
 <style scoped>
+.auth-registration-benefits span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid rgba(226, 232, 240, 0.95);
+  border-radius: 0.6rem;
+  background: linear-gradient(#fff, #f8fafc);
+  color: #475569;
+  font-weight: 800;
+}
+
+.auth-registration-benefits span::before {
+  width: 0.42rem;
+  height: 0.42rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #22c55e;
+  content: '';
+}
+
+.auth-registration-benefits span:nth-child(2)::before {
+  background: #3b82f6;
+}
+
+.auth-registration-benefits span:nth-child(3)::before {
+  background: #f97316;
+}
+
+.dark .auth-registration-benefits span {
+  border-color: #374151;
+  background: linear-gradient(#1f2937, #111827);
+  color: #d1d5db;
+}
+
 .fade-enter-active,
 .fade-leave-active {
   transition: all 0.3s ease;

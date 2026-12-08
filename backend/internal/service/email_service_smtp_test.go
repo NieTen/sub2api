@@ -4,6 +4,7 @@ package service
 
 import (
 	"bufio"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -12,11 +13,14 @@ import (
 	"crypto/x509/pkix"
 	"math/big"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // newSMTPTestCert 生成 127.0.0.1/localhost 的自签证书及其信任池。
@@ -57,6 +61,7 @@ type fakeSMTPServer struct {
 	listener          net.Listener
 	tlsConfig         *tls.Config
 	advertiseStartTLS bool
+	dataReply         string
 
 	mu       sync.Mutex
 	commands []string
@@ -65,6 +70,11 @@ type fakeSMTPServer struct {
 }
 
 func startFakeSMTPServer(t *testing.T, implicitTLS, advertiseStartTLS bool) (*fakeSMTPServer, int) {
+	t.Helper()
+	return startFakeSMTPServerWithDataReply(t, implicitTLS, advertiseStartTLS, "250 message accepted")
+}
+
+func startFakeSMTPServerWithDataReply(t *testing.T, implicitTLS, advertiseStartTLS bool, dataReply string) (*fakeSMTPServer, int) {
 	t.Helper()
 	cert, pool := newSMTPTestCert(t)
 	prevPool := smtpTestRootCAs
@@ -79,6 +89,7 @@ func startFakeSMTPServer(t *testing.T, implicitTLS, advertiseStartTLS bool) (*fa
 		listener:          listener,
 		tlsConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
 		advertiseStartTLS: advertiseStartTLS,
+		dataReply:         dataReply,
 	}
 	if implicitTLS {
 		srv.listener = tls.NewListener(listener, srv.tlsConfig)
@@ -188,7 +199,7 @@ func (srv *fakeSMTPServer) serve(conn net.Conn, allowStartTLS bool) {
 					break
 				}
 			}
-			if !writeLine("250 message accepted") {
+			if srv.dataReply == "" || !writeLine(srv.dataReply) {
 				return
 			}
 		case upper == "QUIT":
@@ -251,7 +262,7 @@ func (srv *fakeSMTPServer) serveCommands(reader *bufio.Reader, writer *bufio.Wri
 					break
 				}
 			}
-			if !writeLine("250 message accepted") {
+			if srv.dataReply == "" || !writeLine(srv.dataReply) {
 				return
 			}
 		case upper == "QUIT":
@@ -274,6 +285,70 @@ func smtpTestConfig(port int, useTLS bool) *SMTPConfig {
 		From:     "noreply@example.com",
 		FromName: "Test",
 		UseTLS:   useTLS,
+	}
+}
+
+func TestBulkEmailProcessPersistsSMTPResult(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reply string
+		want  BulkEmailDeliveryResult
+	}{
+		{"收到接收确认", "250 accepted", BulkEmailDeliverySent},
+		{"服务器明确拒收", "451 try again later", BulkEmailDeliveryFailed},
+		{"接收正文后断开", "", BulkEmailDeliveryUnconfirmed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, repo, srv := newBulkEmailWorkerTest(t, tc.reply)
+			svc.process(context.Background())
+			require.True(t, srv.sawCommand("DATA"))
+			require.Equal(t, []BulkEmailDeliveryResult{tc.want}, repo.results)
+		})
+	}
+}
+
+func newBulkEmailWorkerTest(t *testing.T, reply string) (*BulkEmailService, *bulkEmailTestRepository, *fakeSMTPServer) {
+	t.Helper()
+	srv, port := startFakeSMTPServerWithDataReply(t, false, false, reply)
+	settings := newNotificationEmailMemorySettingRepo()
+	require.NoError(t, settings.SetMultiple(context.Background(), map[string]string{
+		SettingKeySMTPHost: "127.0.0.1", SettingKeySMTPPort: strconv.Itoa(port),
+		SettingKeySMTPUsername: "test", SettingKeySMTPPassword: "test",
+		SettingKeySMTPFrom: "sender@example.com",
+	}))
+	repo := &bulkEmailTestRepository{batch: &BulkEmailBatch{ID: 1, Subject: "标题", Body: "正文", Status: "sending"}}
+	return NewBulkEmailService(repo, NewEmailService(settings, nil), nil), repo, srv
+}
+
+func TestBulkEmailPauseAfterClaimAndResume(t *testing.T) {
+	ctx := context.Background()
+	svc, repo, srv := newBulkEmailWorkerTest(t, "250 accepted")
+	// 模拟领取已经成功，读取批次时才发现管理员刚刚暂停。
+	repo.batch.Status = "paused"
+	svc.process(ctx)
+	require.Zero(t, srv.conns.Load())
+	require.Empty(t, repo.results)
+	require.Len(t, repo.released, 1)
+	require.EqualValues(t, 2, repo.released[0].ID)
+	require.Equal(t, "lease", repo.released[0].LeaseToken)
+
+	require.NoError(t, svc.Resume(ctx, repo.batch.ID))
+	svc.process(ctx)
+	require.EqualValues(t, 1, srv.conns.Load())
+	require.True(t, srv.sawCommand("DATA"))
+	require.Equal(t, []BulkEmailDeliveryResult{BulkEmailDeliverySent}, repo.results)
+}
+
+func TestBulkEmailSkipsNonSendingBatchAfterClaim(t *testing.T) {
+	for _, status := range []string{"draft", "completed", "partial_failed", "failed", "needs_review"} {
+		t.Run(status, func(t *testing.T) {
+			svc, repo, srv := newBulkEmailWorkerTest(t, "250 accepted")
+			repo.batch.Status = status
+			svc.process(context.Background())
+			require.Zero(t, srv.conns.Load())
+			require.Empty(t, repo.results)
+			require.Empty(t, repo.released)
+		})
 	}
 }
 

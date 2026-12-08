@@ -2,7 +2,10 @@
 // registry, load balancing, and shared utilities for the payment subsystem.
 package payment
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // PaymentType represents a supported payment method.
 type PaymentType = string
@@ -18,6 +21,7 @@ const (
 	TypeLink         PaymentType = "link"
 	TypeEasyPay      PaymentType = "easypay"
 	TypeAirwallex    PaymentType = "airwallex"
+	TypeOKPay        PaymentType = "okpay"
 )
 
 // Order status constants shared across payment and service layers.
@@ -192,6 +196,8 @@ type RefundQueryRequest struct {
 	OrderID  string
 	RefundID string
 	Amount   string
+	// RequestedAt 为退款进入 pending 的时间；零值表示未知。
+	RequestedAt time.Time
 }
 
 // RefundResponse is returned after a refund request.
@@ -232,6 +238,19 @@ type Provider interface {
 type RefundQueryProvider interface {
 	Provider
 	QueryRefund(ctx context.Context, req RefundQueryRequest) (*RefundResponse, error)
+}
+
+// MerchantOrderQueryProvider 按网站商户订单号查询，避免将商户订单号冒充平台流水号。
+type MerchantOrderQueryProvider interface {
+	Provider
+	QueryOrderByMerchantOrderID(ctx context.Context, merchantOrderID string) (*QueryOrderResponse, error)
+}
+
+// NotificationConfirmer 用于需要额外查单确认支付结果的网关。
+// 回调验签后，必须由同一服务商实例查询上游订单，确认支付并补齐流水号等字段后才可入账。
+type NotificationConfirmer interface {
+	Provider
+	ConfirmNotification(ctx context.Context, n *PaymentNotification) error
 }
 
 // CancelableProvider extends Provider with the ability to cancel pending payments.

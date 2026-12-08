@@ -9,7 +9,9 @@ import type {
   PaymentOrder,
   PaymentChannel,
   SubscriptionPlan,
-  ProviderInstance
+  ProviderInstance,
+  OkpayDiagnosticResult,
+  UsdtRateHistoryResponse
 } from '@/types/payment'
 import type { BasePaginationResponse } from '@/types'
 
@@ -25,6 +27,7 @@ export interface AdminPaymentConfig {
   balance_disabled: boolean
   balance_recharge_multiplier: number
   subscription_usd_to_cny_rate: number
+  usdt_cny_fallback_rate: number
   recharge_fee_rate: number
   load_balance_strategy: string
   product_name_prefix: string
@@ -45,6 +48,7 @@ export interface UpdatePaymentConfigRequest {
   balance_disabled?: boolean
   balance_recharge_multiplier?: number
   subscription_usd_to_cny_rate?: number
+  usdt_cny_fallback_rate?: number
   recharge_fee_rate?: number
   load_balance_strategy?: string
   product_name_prefix?: string
@@ -72,6 +76,11 @@ export const adminPaymentAPI = {
   /** Update payment configuration */
   updateConfig(data: UpdatePaymentConfigRequest) {
     return apiClient.put('/admin/payment/config', data)
+  },
+
+  /** 当前 USDT/CNY 报价及最近 72 小时真实采样记录。 */
+  getUsdtRates() {
+    return apiClient.get<UsdtRateHistoryResponse>('/admin/payment/usdt-rates')
   },
 
   // ==================== Dashboard ====================
@@ -174,6 +183,12 @@ export const adminPaymentAPI = {
   /** Get all provider instances */
   getProviders() {
     return apiClient.get<ProviderInstance[]>('/admin/payment/providers')
+  },
+
+  /** 使用已保存的 OKPay 配置查询认证，不创建支付订单或发送凭据。 */
+  diagnoseOkpayProvider(id: number) {
+    // 三组只读探测最多各用十秒，等待时间覆盖服务端的三十五秒总上限。
+    return apiClient.post<OkpayDiagnosticResult>(`/admin/payment/providers/${id}/diagnose-okpay`, undefined, { timeout: 40000 })
   },
 
   /** Create a provider instance */

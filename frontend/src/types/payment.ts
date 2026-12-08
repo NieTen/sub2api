@@ -19,11 +19,17 @@ export type OrderStatus =
   | 'REFUNDED'
   | 'REFUND_FAILED'
 
-export type PaymentType = 'alipay' | 'wxpay' | 'alipay_direct' | 'wxpay_direct' | 'stripe' | 'easypay' | 'airwallex'
+export type PaymentType = 'alipay' | 'wxpay' | 'alipay_direct' | 'wxpay_direct' | 'stripe' | 'easypay' | 'airwallex' | 'okpay' | 'usdt_trc20'
 
 export type OrderType = 'balance' | 'subscription'
 
 // ==================== Configuration ====================
+
+/** 充值赠送档位：支付金额 ≥ min_amount 时在到账基数上赠送 bonus_percent% */
+export interface RechargeBonusTier {
+  min_amount: number
+  bonus_percent: number
+}
 
 export interface PaymentConfig {
   payment_enabled: boolean
@@ -43,7 +49,12 @@ export interface PaymentConfig {
 
 export interface MethodLimit {
   currency?: string
+  input_currency?: string
+  usdt_exchange?: UsdtCnyQuote | null
+  exchange_rate_error?: string
+  balance_credit_multiplier?: number
   display_name?: string
+  icon_url?: string
   daily_limit: number
   daily_used: number
   daily_remaining: number
@@ -51,6 +62,39 @@ export interface MethodLimit {
   single_max: number
   fee_rate: number
   available: boolean
+}
+
+export type UsdtRateSource = 'okx' | 'fallback' | 'unavailable'
+
+export interface UsdtCnyQuote {
+  rate: number
+  source: UsdtRateSource
+  fetched_at?: string
+  observed_at: string
+  fallback_reason?: string
+  sample_prices: number[]
+  sample_count: number
+  aggregation: string
+}
+
+export interface UsdtRateHistoryResponse {
+  current: UsdtCnyQuote | null
+  history: UsdtCnyQuote[]
+  error?: string
+}
+
+export interface UsdtExchangeSnapshot {
+  rate: number
+  source: UsdtRateSource
+  fetched_at?: string
+  observed_at: string
+  fallback_reason?: string
+  cny_base_amount: number
+  cny_pay_amount: number
+  usdt_pay_amount: number
+  pricing_mode: 'balance_cny' | 'subscription_cny' | 'subscription_legacy_cny'
+  subscription_usd_to_cny_rate?: number
+  plan_price?: number
 }
 
 /** Response from /payment/limits API */
@@ -71,6 +115,12 @@ export interface CheckoutInfoResponse {
   /** Subscription CNY conversion rate (1 USD = X CNY); 0 = disabled, plan price is charged as-is */
   subscription_usd_to_cny_rate: number
   recharge_fee_rate: number
+  /** 充值赠送阶梯（按 min_amount 升序）；缺失/空数组 = 不赠送 */
+  recharge_bonus_tiers?: RechargeBonusTier[]
+  /** 阶梯模式：bonus 赠金 / discount 折扣；缺失按 bonus */
+  recharge_bonus_mode?: string
+  /** 充值页金额区顶部的 Markdown 活动文案；空 = 不展示 */
+  recharge_bonus_notice?: string
   help_text: string
   help_image_url: string
   stripe_publishable_key: string
@@ -88,7 +138,13 @@ export interface PaymentOrder {
   amount: number
   pay_amount: number
   currency?: string
+  payment_network?: string
+  payment_address?: string
+  payment_amount_exact?: string
+  usdt_exchange?: UsdtExchangeSnapshot
   fee_rate: number
+  /** 充值赠送额度（USD），已计入 amount */
+  bonus_amount?: number
   payment_type: string
   out_trade_no: string
   status: OrderStatus
@@ -104,6 +160,7 @@ export interface PaymentOrder {
   refund_request_reason?: string
   plan_id?: number
   provider_instance_id?: string
+  refund_supported?: boolean
 }
 
 // ==================== Plans & Channels ====================
@@ -149,6 +206,27 @@ export interface PaymentChannel {
 }
 
 // ==================== Providers ====================
+
+export type OkpayDiagnosticMode = 'current' | 'php_reference' | 'hmac_sha256'
+export type OkpayDiagnosticStatus = 'authenticated' | 'rejected' | 'request_failed' | 'invalid_response'
+export type OkpayDiagnosticReason = 'success' | 'auth_failed' | 'signature_failed' | 'invalid_parameters' | 'rate_limited' | 'merchant_invalid' | 'unknown_business_error' | 'network_error' | 'tls_failed' | 'invalid_response'
+export type OkpayDiagnosticConclusion = 'both_authenticated' | 'php_only_authenticated' | 'current_only_authenticated' | 'hmac_only_authenticated' | 'legacy_only_authenticated' | 'both_rejected' | 'inconclusive'
+
+export interface OkpayDiagnosticCheck {
+  mode: OkpayDiagnosticMode
+  status: OkpayDiagnosticStatus
+  message: string
+  reason?: OkpayDiagnosticReason
+  http_status?: number
+  business_code?: string
+}
+
+export interface OkpayDiagnosticResult {
+  provider_instance_id: number
+  provider_name: string
+  checks: OkpayDiagnosticCheck[]
+  conclusion: OkpayDiagnosticConclusion
+}
 
 export interface ProviderInstance {
   id: number
@@ -206,10 +284,15 @@ export interface CreateOrderResult {
   client_secret?: string
   intent_id?: string
   currency?: string
+  payment_network?: string
+  payment_address?: string
+  payment_amount_exact?: string
+  usdt_exchange?: UsdtExchangeSnapshot
   country_code?: string
   payment_env?: string
   pay_amount: number
   fee_rate: number
+  bonus_amount?: number
   expires_at: string
   result_type?: CreateOrderResultType
   payment_type?: string

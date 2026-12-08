@@ -1,68 +1,36 @@
 <template>
-  <AuthLayout mode="split">
+  <AuthLayout mode="split" active-page="login" :show-registration="!backendModeEnabled && publicSettingsLoaded && registrationEnabled">
     <template #aside>
-      <div class="space-y-6 text-center lg:text-left">
-        <div
-          class="inline-flex items-center gap-2 rounded-full border border-primary-200 bg-white/80 px-4 py-2 text-xs font-semibold text-primary-700 shadow-sm shadow-primary-500/10 dark:border-primary-500/20 dark:bg-dark-900/70 dark:text-primary-300"
-        >
-          <Icon name="shield" size="sm" class="text-primary-500" />
-          {{ t('auth.splitBadge') }}
-        </div>
-
-        <div class="space-y-4">
-          <h1 class="text-4xl font-semibold tracking-tight text-slate-900 sm:text-5xl dark:text-white">
-            {{ t('auth.signIn') }} {{ siteName }}
-          </h1>
-          <p class="max-w-2xl text-base leading-7 text-slate-600 dark:text-dark-300">
-            {{ t('auth.loginHeroDescription') }}
-          </p>
-        </div>
-
-        <div class="grid gap-4 sm:grid-cols-3">
-          <div
-            class="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-[0_8px_24px_rgba(15,23,42,0.08)] dark:border-dark-700/70 dark:bg-dark-900/80"
-          >
-            <div
-              class="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300"
-            >
-              <Icon name="shield" size="md" />
-            </div>
-            <p class="mt-3 text-sm font-semibold text-slate-900 dark:text-white">
+      <div>
+        <p class="auth-kicker">{{ siteName }} · {{ t('auth.workspaceKicker') }}</p>
+        <h1 class="mt-3 text-4xl font-bold text-gray-900 dark:text-white">
+          {{ t('auth.codingAccessTitle') }}
+        </h1>
+        <p class="mt-4 text-base leading-7 text-gray-600 dark:text-dark-300">
+          {{ t('auth.loginHeroDescription') }}
+        </p>
+        <div class="mt-8 grid grid-cols-3 gap-3">
+          <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-dark-700 dark:bg-dark-900">
+            <p class="text-sm font-semibold text-gray-900 dark:text-white">
               {{ t('auth.loginFeatureOneTitle') }}
             </p>
-            <p class="mt-1 text-xs leading-5 text-slate-500 dark:text-dark-400">
+            <p class="mt-1 text-xs leading-5 text-gray-500 dark:text-dark-400">
               {{ t('auth.loginFeatureOneDesc') }}
             </p>
           </div>
-
-          <div
-            class="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-[0_8px_24px_rgba(15,23,42,0.08)] dark:border-dark-700/70 dark:bg-dark-900/80"
-          >
-            <div
-              class="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300"
-            >
-              <Icon name="key" size="md" />
-            </div>
-            <p class="mt-3 text-sm font-semibold text-slate-900 dark:text-white">
+          <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-dark-700 dark:bg-dark-900">
+            <p class="text-sm font-semibold text-gray-900 dark:text-white">
               {{ t('auth.loginFeatureTwoTitle') }}
             </p>
-            <p class="mt-1 text-xs leading-5 text-slate-500 dark:text-dark-400">
+            <p class="mt-1 text-xs leading-5 text-gray-500 dark:text-dark-400">
               {{ t('auth.loginFeatureTwoDesc') }}
             </p>
           </div>
-
-          <div
-            class="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-[0_8px_24px_rgba(15,23,42,0.08)] dark:border-dark-700/70 dark:bg-dark-900/80"
-          >
-            <div
-              class="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300"
-            >
-              <Icon name="globe" size="md" />
-            </div>
-            <p class="mt-3 text-sm font-semibold text-slate-900 dark:text-white">
+          <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-dark-700 dark:bg-dark-900">
+            <p class="text-sm font-semibold text-gray-900 dark:text-white">
               {{ t('auth.loginFeatureThreeTitle') }}
             </p>
-            <p class="mt-1 text-xs leading-5 text-slate-500 dark:text-dark-400">
+            <p class="mt-1 text-xs leading-5 text-gray-500 dark:text-dark-400">
               {{ t('auth.loginFeatureThreeDesc') }}
             </p>
           </div>
@@ -71,14 +39,11 @@
     </template>
 
     <div class="space-y-6">
-      <!-- Title -->
+      <!-- 表单标题 -->
       <div class="text-center">
-        <h2 class="text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
+        <h2 class="text-2xl font-bold text-gray-900 dark:text-white">
           {{ t('auth.signIn') }} {{ siteName }}
         </h2>
-        <p class="mt-3 text-sm text-gray-500 dark:text-dark-400">
-          {{ t('auth.signInToAccount') }}
-        </p>
       </div>
       <!-- Login Form -->
       <form @submit.prevent="handleLogin" class="space-y-5">
@@ -129,8 +94,10 @@
             <button
               type="button"
               @click="showPassword = !showPassword"
+              :aria-label="t(showPassword ? 'auth.hidePassword' : 'auth.showPassword')"
+              :aria-pressed="showPassword"
               :disabled="authActionDisabled"
-              class="absolute inset-y-0 right-0 flex items-center pr-3.5 text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-dark-300"
+              class="absolute inset-y-0 right-0 flex min-w-11 items-center justify-center rounded-lg text-gray-500 transition-colors hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-dark-400 dark:hover:text-dark-200"
             >
               <Icon v-if="showPassword" name="eyeOff" size="md" />
               <Icon v-else name="eye" size="md" />
@@ -141,7 +108,7 @@
             <router-link
               v-if="passwordResetEnabled && !backendModeEnabled"
               to="/forgot-password"
-              class="text-sm font-medium text-primary-600 transition-colors hover:text-primary-500 dark:text-primary-400 dark:hover:text-primary-300"
+              class="text-sm auth-link font-medium transition-colors"
             >
               {{ t('auth.forgotPassword') }}
             </router-link>
@@ -167,11 +134,13 @@
           />
         </div>
 
+        <p v-if="errorMessage" role="alert" class="whitespace-pre-wrap break-words text-sm text-red-600 dark:text-red-400">{{ errorMessage }}</p>
+
         <!-- Submit Button -->
         <button
           type="submit"
           :disabled="authActionDisabled || (turnstileEnabled && !turnstileToken)"
-          class="btn btn-primary w-full"
+          class="auth-submit btn btn-primary w-full"
         >
           <svg
             v-if="isLoading"
@@ -267,12 +236,12 @@
     </div>
 
     <!-- Footer -->
-    <template v-if="!backendModeEnabled" #footer>
+    <template v-if="!backendModeEnabled && publicSettingsLoaded && registrationEnabled" #footer>
       <p class="text-gray-500 dark:text-dark-400">
         {{ t('auth.dontHaveAccount') }}
         <router-link
           to="/register"
-          class="font-medium text-primary-600 transition-colors hover:text-primary-500 dark:text-primary-400 dark:hover:text-primary-300"
+          class="auth-link font-medium transition-colors"
         >
           {{ t('auth.signUp') }}
         </router-link>
@@ -293,6 +262,7 @@
 
 <script setup lang="ts">
 import { computed, ref, reactive, onMounted, watch } from 'vue'
+import { buildAuthErrorMessage } from '@/utils/authError'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { AuthLayout } from '@/components/layout'
@@ -341,6 +311,7 @@ const showPassword = ref<boolean>(false)
 const publicSettingsLoaded = ref<boolean>(false)
 
 // Public settings
+const registrationEnabled = ref<boolean>(false)
 const turnstileEnabled = ref<boolean>(false)
 const turnstileSiteKey = ref<string>('')
 const tencentCaptchaEnabled = ref<boolean>(false)
@@ -452,6 +423,7 @@ onMounted(async () => {
 
   try {
     const settings = await getPublicSettings()
+    registrationEnabled.value = settings.registration_enabled === true
     turnstileEnabled.value = settings.turnstile_enabled
     turnstileSiteKey.value = settings.turnstile_site_key || ''
     tencentCaptchaEnabled.value = settings.tencent_captcha_enabled === true
@@ -675,7 +647,7 @@ async function handleLogin(): Promise<void> {
     const redirectTo = (router.currentRoute.value.query.redirect as string) || '/dashboard'
     await router.push(redirectTo)
   } catch (error: unknown) {
-    errorMessage.value = extractI18nErrorMessage(error, t, 'auth.errors', t('auth.loginFailed'))
+    errorMessage.value = buildLoginErrorMessage(error, t('auth.loginFailed'))
 
     // Also show error toast
     appStore.showError(errorMessage.value)
@@ -719,7 +691,7 @@ async function handlePasskeyLogin(): Promise<void> {
     const fallback = error instanceof DOMException && error.name === 'NotAllowedError'
       ? t('auth.passkeyCancelled')
       : t('auth.passkeyFailed')
-    errorMessage.value = extractI18nErrorMessage(error, t, 'auth.errors', fallback)
+    errorMessage.value = buildLoginErrorMessage(error, fallback)
     appStore.showError(errorMessage.value)
   } finally {
     if (actionCaptchaEnabled.value) {
@@ -753,12 +725,7 @@ async function handleOAuthStart(request: OAuthLoginStart): Promise<void> {
     )
     window.location.href = result.authorize_url
   } catch (error: unknown) {
-    errorMessage.value = extractI18nErrorMessage(
-      error,
-      t,
-      'auth.errors',
-      t('auth.turnstileFailed')
-    )
+    errorMessage.value = buildLoginErrorMessage(error, t('auth.turnstileFailed'))
     appStore.showError(errorMessage.value)
   } finally {
     resetCaptchaProof()
@@ -785,8 +752,7 @@ async function handle2FAVerify(code: string): Promise<void> {
     const redirectTo = (router.currentRoute.value.query.redirect as string) || '/dashboard'
     await router.push(redirectTo)
   } catch (error: unknown) {
-    const err = error as { message?: string; response?: { data?: { message?: string } } }
-    const message = err.response?.data?.message || err.message || t('profile.totp.loginFailed')
+    const message = buildLoginErrorMessage(error, t('profile.totp.loginFailed'))
 
     if (totpModalRef.value) {
       totpModalRef.value.setError(message)
@@ -799,6 +765,12 @@ function handle2FACancel(): void {
   show2FAModal.value = false
   totpTempToken.value = ''
   totpUserEmailMasked.value = ''
+}
+
+function buildLoginErrorMessage(error: unknown, fallback: string): string {
+  return buildAuthErrorMessage(error, {
+    fallback: () => extractI18nErrorMessage(error, t, 'auth.errors', fallback)
+  })
 }
 </script>
 

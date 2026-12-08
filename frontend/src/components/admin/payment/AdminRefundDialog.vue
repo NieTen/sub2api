@@ -5,7 +5,8 @@
     width="normal"
     @close="emit('cancel')"
   >
-    <form id="refund-form" @submit.prevent="handleSubmit" class="space-y-4">
+    <p v-if="order?.refund_supported === false" class="text-sm text-gray-600 dark:text-gray-300">{{ t('payment.crypto.refundUnsupported') }}</p>
+    <form v-else id="refund-form" @submit.prevent="handleSubmit" class="space-y-4">
       <!-- Refund Request Info -->
       <div
         v-if="order?.refund_requested_at || order?.refund_request_reason"
@@ -17,11 +18,11 @@
           </svg>
           {{ t('payment.admin.refundRequestInfo') }}
         </div>
-        <div v-if="order?.refund_requested_at" class="mt-2 flex justify-between text-sm">
+        <div v-if="order?.refund_requested_at" class="mt-2 flex flex-wrap justify-between gap-2 text-sm">
           <span class="text-violet-600 dark:text-violet-400">{{ t('payment.admin.refundRequestedAt') }}</span>
           <span class="text-violet-800 dark:text-violet-200">{{ formatDateTime(order.refund_requested_at) }}</span>
         </div>
-        <div v-if="order?.refund_request_reason" class="mt-1 text-sm">
+        <div v-if="order?.refund_request_reason" class="mt-1 break-words text-sm">
           <span class="text-violet-600 dark:text-violet-400">{{ t('payment.admin.refundRequestReason') }}:</span>
           <span class="ml-1 text-violet-800 dark:text-violet-200">{{ order.refund_request_reason }}</span>
         </div>
@@ -39,7 +40,7 @@
         </div>
         <div class="mt-1 flex justify-between text-sm">
           <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.payAmount') }}</span>
-          <span class="font-medium text-gray-900 dark:text-white">{{ paymentAmountSymbol }}{{ order?.pay_amount?.toFixed(2) }}</span>
+          <span class="font-medium text-gray-900 dark:text-white">{{ order ? formatOrderPaymentAmount(order) : '—' }}</span>
         </div>
         <div v-if="actuallyRefunded > 0" class="mt-1 flex justify-between text-sm">
           <span class="text-gray-500 dark:text-gray-400">{{ t('payment.admin.alreadyRefunded') }}</span>
@@ -49,7 +50,7 @@
 
       <!-- Deduct Balance -->
       <div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <input
             id="deduct-balance"
             v-model="form.deduct_balance"
@@ -98,6 +99,7 @@
           <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">{{ creditedAmountSymbol }}</span>
           <input
             v-model.number="form.amount"
+            :aria-label="t('payment.admin.refundAmount')"
             type="number"
             step="0.01"
             min="0.01"
@@ -116,6 +118,7 @@
         <label class="input-label">{{ t('payment.admin.refundReason') }}</label>
         <textarea
           v-model="form.reason"
+          :aria-label="t('payment.admin.refundReason')"
           rows="3"
           class="input"
           :placeholder="t('payment.admin.refundReasonPlaceholder')"
@@ -151,6 +154,7 @@
           {{ t('common.cancel') }}
         </button>
         <button
+          v-if="order?.refund_supported !== false"
           type="submit"
           form="refund-form"
           :disabled="submitting || form.amount <= 0 || (requireForce && !form.force)"
@@ -169,7 +173,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import type { PaymentOrder } from '@/types/payment'
 import { formatOrderDateTime } from '@/components/payment/orderUtils'
-import { currencySymbol } from '@/components/payment/currency'
+import { currencySymbol, formatOrderPaymentAmount } from '@/components/payment/currency'
 
 const { t } = useI18n()
 
@@ -188,8 +192,6 @@ const emit = defineEmits<{
 }>()
 
 const creditedAmountSymbol = currencySymbol('USD')
-
-const paymentAmountSymbol = computed(() => currencySymbol(props.order?.currency))
 
 const form = reactive({
   amount: 0,
@@ -214,7 +216,7 @@ const maxRefundable = computed(() => {
 
 const balanceInsufficient = computed(() => {
   if (props.userBalance == null || !props.order) return false
-  return props.userBalance < props.order.amount
+  return props.userBalance < form.amount
 })
 
 watch(() => props.show, (val) => {
@@ -236,6 +238,7 @@ function formatDateTime(dateStr: string): string {
 }
 
 function handleSubmit() {
+  if (props.order?.refund_supported === false) return
   if (form.amount <= 0 || form.amount > maxRefundable.value) return
   if (props.requireForce && !form.force) return
   emit('confirm', { ...form })

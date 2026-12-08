@@ -290,6 +290,29 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/settings/mcp',
+    name: 'MCP',
+    component: () => import('@/views/user/MCPView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: false,
+      title: 'MCP Connection',
+      titleKey: 'mcp.title',
+      descriptionKey: 'mcp.description'
+    }
+  },
+  {
+    path: '/oauth/mcp/authorize',
+    name: 'MCPOAuthAuthorize',
+    component: () => import('@/views/auth/MCPOAuthAuthorizeView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: false,
+      title: 'Authorize MCP Application',
+      titleKey: 'mcp.consentTitle'
+    }
+  },
+  {
     path: '/profile',
     name: 'Profile',
     component: () => import('@/views/user/ProfileView.vue'),
@@ -310,7 +333,8 @@ const routes: RouteRecordRaw[] = [
       requiresAdmin: false,
       title: 'My Subscriptions',
       titleKey: 'userSubscriptions.title',
-      descriptionKey: 'userSubscriptions.description'
+      descriptionKey: 'userSubscriptions.description',
+      requiresSubscription: true
     }
   },
   {
@@ -538,6 +562,24 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/model-detection',
+    name: 'AdminModelDetection',
+    component: () => import('@/views/admin/ModelDetectionView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Model quality checks', titleKey: 'modelDetection.title', descriptionKey: 'modelDetection.description' }
+  },
+  {
+    path: '/admin/plugins',
+    name: 'AdminPlugins',
+    component: () => import('@/views/admin/PluginsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Plugin Management',
+      titleKey: 'admin.plugins.title',
+      descriptionKey: 'admin.plugins.description'
+    }
+  },
+  {
     path: '/admin/announcements',
     name: 'AdminAnnouncements',
     component: () => import('@/views/admin/AnnouncementsView.vue'),
@@ -715,6 +757,58 @@ const routes: RouteRecordRaw[] = [
     }
   },
 
+  // 工单与批量邮件沿用现有登录及管理员权限守卫。
+  {
+    path: '/admin/communications',
+    name: 'AdminCommunications',
+    component: () => import('@/views/admin/SupportSettingsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: '机器人与群发', titleKey: 'communications.title', descriptionKey: 'communications.description' }
+  },
+  {
+    path: '/tickets/:id(\\d+)?',
+    name: 'SupportTickets',
+    component: () => import('@/views/support/TicketsView.vue'),
+    meta: { requiresAuth: true, title: 'My tickets', titleKey: 'support.title', descriptionKey: 'support.description' }
+  },
+  {
+    path: '/admin/tickets/:id(\\d+)?',
+    name: 'AdminSupportTickets',
+    component: () => import('@/views/support/TicketsView.vue'),
+    props: { admin: true },
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Support tickets', titleKey: 'support.adminTitle', descriptionKey: 'support.adminDescription' }
+  },
+  {
+    path: '/admin/support/settings',
+    name: 'SupportSettings',
+    component: () => import('@/views/admin/SupportSettingsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Ticket notifications', titleKey: 'support.settings', descriptionKey: 'support.settingsDescription' }
+  },
+  {
+    path: '/admin/bulk-emails/:id(\\d+)?',
+    name: 'BulkEmails',
+    component: () => import('@/views/admin/BulkEmailsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Bulk email', titleKey: 'bulkMail.title', descriptionKey: 'bulkMail.description' }
+  },
+
+  {
+    path: '/community',
+    name: 'Community',
+    component: () => import('@/views/community/CommunityView.vue'),
+    meta: { requiresAuth: true, title: 'Support & community', titleKey: 'community.title', descriptionKey: 'community.description' }
+  },
+  {
+    path: '/admin/community/settings',
+    name: 'CommunitySettings',
+    component: () => import('@/views/admin/CommunitySettingsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Support & community settings', titleKey: 'community.settings', descriptionKey: 'community.settingsDescription' }
+  },
+  {
+    path: '/admin/community/members',
+    name: 'CommunityMembers',
+    component: () => import('@/views/admin/CommunityMembersView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Community members', titleKey: 'community.members.title', descriptionKey: 'community.members.description' }
+  },
+
   // ==================== 404 Not Found ====================
   {
     path: '/:pathMatch(.*)*',
@@ -732,10 +826,14 @@ const routes: RouteRecordRaw[] = [
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
-  scrollBehavior(_to, _from, savedPosition) {
+  scrollBehavior(to, _from, savedPosition) {
     // Scroll to saved position when using browser back/forward
     if (savedPosition) {
       return savedPosition
+    }
+    // 首页的快速开始入口定位到介绍区；模型广场 hash 仍由首页切换视图。
+    if (to.path === '/home' && to.hash === '#support' && document.getElementById('support')) {
+      return { el: '#support', top: 96 }
     }
     // Scroll to top for new routes
     return { top: 0 }
@@ -908,7 +1006,7 @@ router.beforeEach(async (to, _from, next) => {
   // 公共设置可能尚未加载（App.vue 的 onMounted 异步拉取晚于首次导航，且纯静态部署
   // 无 __APP_CONFIG__ 注入）。此时 cachedPublicSettings 为空会把 payment/risk_control
   // 误判为“未启用”而错误拦截，故这里先确保设置加载完成。
-  if ((to.meta.requiresPayment || to.meta.requiresRiskControl) && !appStore.publicSettingsLoaded) {
+  if ((to.meta.requiresPayment || to.meta.requiresRiskControl || to.meta.requiresSubscription) && !appStore.publicSettingsLoaded) {
     try {
       await appStore.fetchPublicSettings()
     } catch (error) {
@@ -936,10 +1034,19 @@ router.beforeEach(async (to, _from, next) => {
     return
   }
 
+  // 订阅功能是 opt-out 开关：只有显式 false 才拦截「我的订阅」页直达。
+  if (
+    to.meta.requiresSubscription &&
+    appStore.publicSettingsLoaded &&
+    appStore.cachedPublicSettings?.subscription_enabled === false
+  ) {
+    next(authStore.isAdmin ? '/admin/dashboard' : '/dashboard')
+    return
+  }
+
   // 简易模式下限制访问某些页面
   if (authStore.isSimpleMode) {
     const restrictedPaths = [
-      '/admin/groups',
       '/admin/subscriptions',
       '/admin/redeem',
       '/subscriptions',

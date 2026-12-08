@@ -98,13 +98,19 @@ func (s *PaymentOrderExpiryService) runOnce() {
 	defer release()
 
 	reconcileCtx, cancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
-	recovered, err := s.paymentSvc.ReconcilePendingWxpayOrders(reconcileCtx)
+	recovered, err := s.paymentSvc.ReconcilePendingPaymentOrders(reconcileCtx)
 	cancel()
 	if err != nil {
-		slog.Warn("[PaymentOrderExpiry] failed to reconcile pending wxpay orders", "error", err)
+		slog.Warn("[PaymentOrderExpiry] failed to reconcile pending payment orders", "error", err)
 	} else if recovered > 0 {
-		slog.Info("[PaymentOrderExpiry] reconciled paid wxpay orders", "count", recovered)
+		slog.Info("[PaymentOrderExpiry] reconciled paid orders", "count", recovered)
 	}
+
+	chainCtx, chainCancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
+	if _, err := s.paymentSvc.ReconcileTRC20Orders(chainCtx); err != nil {
+		slog.Warn("TRC20 链上收款检查失败，将在下次轮询重试", "error", err)
+	}
+	chainCancel()
 
 	expireCtx, cancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
 	defer cancel()

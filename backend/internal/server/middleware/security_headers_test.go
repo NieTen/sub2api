@@ -132,6 +132,25 @@ func TestSecurityHeaders(t *testing.T) {
 		assert.Equal(t, 1, countDirectiveValue(csp, "worker-src", TencentCaptchaWorkerSource))
 	})
 
+	t.Run("old_custom_policy_dynamically_allows_same_origin_frames", func(t *testing.T) {
+		cfg := config.CSPConfig{
+			Enabled: true,
+			Policy:  "default-src 'self'; frame-src https://checkout.example.com",
+		}
+		middleware := SecurityHeaders(cfg, nil)
+
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/admin/plugins", nil)
+
+		middleware(c)
+
+		csp := w.Header().Get("Content-Security-Policy")
+		assert.Equal(t, 1, countDirectiveValue(csp, "frame-src", "'self'"))
+		assert.Equal(t, 1, countDirectiveValue(csp, "frame-src", "https://checkout.example.com"))
+		assert.Equal(t, "DENY", w.Header().Get("X-Frame-Options"))
+	})
+
 	t.Run("api_route_skips_csp_nonce_generation", func(t *testing.T) {
 		cfg := config.CSPConfig{
 			Enabled: true,
@@ -277,6 +296,46 @@ func TestSecurityHeaders(t *testing.T) {
 	})
 }
 
+func TestSecurityHeadersAllowsAuthenticatedMedia(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		policy  string
+		sources []string
+	}{
+		{name: "default", sources: []string{"'self'", "blob:"}},
+		{name: "legacy-without-media", policy: "default-src 'self'; script-src 'self' __CSP_NONCE__", sources: []string{"'self'", "blob:"}},
+		{name: "legacy-same-origin-media", policy: "default-src 'self'; media-src 'self'", sources: []string{"'self'", "blob:"}},
+		{name: "existing-blob-media", policy: "default-src 'self'; media-src 'self' blob:", sources: []string{"'self'", "blob:"}},
+		{name: "preserve-explicit-media-origin", policy: "default-src 'self'; media-src https://media.example.com", sources: []string{"https://media.example.com", "'self'", "blob:"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := gin.New()
+			router.Use(SecurityHeaders(config.CSPConfig{Enabled: true, Policy: tc.policy}, nil))
+			router.GET("/admin/community/members", func(c *gin.Context) {
+				c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<!doctype html><title>群消息</title>"))
+			})
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/community/members", nil))
+			require.Equal(t, http.StatusOK, w.Code)
+			csp := w.Result().Header.Get("Content-Security-Policy")
+			mediaDirectiveCount := 0
+			for _, rawDirective := range strings.Split(csp, ";") {
+				fields := strings.Fields(rawDirective)
+				if len(fields) > 0 && fields[0] == "media-src" {
+					mediaDirectiveCount++
+					// 精确核对最终响应中的媒体来源，避免意外加入 *、https: 或 data:。
+					require.ElementsMatch(t, tc.sources, fields[1:])
+				}
+			}
+			require.Equal(t, 1, mediaDirectiveCount)
+			require.Contains(t, csp, "default-src 'self'")
+			require.NotContains(t, csp, NonceTemplate)
+			require.Equal(t, "nosniff", w.Result().Header.Get("X-Content-Type-Options"))
+			require.Equal(t, "DENY", w.Result().Header.Get("X-Frame-Options"))
+		})
+	}
+}
+
 func TestCSPNonceKey(t *testing.T) {
 	t.Run("constant_value", func(t *testing.T) {
 		assert.Equal(t, "csp_nonce", CSPNonceKey)
@@ -296,6 +355,21 @@ func TestEnhanceCSPPolicy(t *testing.T) {
 
 		assert.Contains(t, enhanced, NonceTemplate)
 		assert.Contains(t, enhanced, CloudflareInsightsDomain)
+	})
+
+	t.Run("allows_only_same_origin_plugin_frames", func(t *testing.T) {
+		policy := "default-src 'self'; frame-src https://checkout.example.com"
+		enhanced := enhanceCSPPolicy(policy)
+
+		assert.Equal(t, 1, countDirectiveValue(enhanced, "frame-src", "'self'"))
+		assert.Equal(t, 1, countDirectiveValue(enhanced, "frame-src", "https://checkout.example.com"))
+		assert.NotContains(t, enhanced, "frame-src *")
+	})
+
+	t.Run("adds_same_origin_frame_source_once_when_directive_is_missing", func(t *testing.T) {
+		enhanced := enhanceCSPPolicy("default-src 'self'; script-src 'self'")
+
+		assert.Equal(t, 1, countDirectiveValue(enhanced, "frame-src", "'self'"))
 	})
 
 	t.Run("does_not_duplicate_nonce_placeholder", func(t *testing.T) {
@@ -449,6 +523,15 @@ func TestAddToDirective(t *testing.T) {
 
 		assert.Contains(t, result, "script-src")
 		assert.Contains(t, result, "https://example.com")
+	})
+
+	t.Run("does_not_match_a_directive_name_suffix", func(t *testing.T) {
+		policy := "default-src 'none'; child-frame-src https://legacy.example.com"
+		result := addToDirective(policy, "frame-src", "'self'")
+
+		assert.Equal(t, 1, countDirectiveValue(result, "frame-src", "'self'"))
+		assert.Equal(t, 0, countDirectiveValue(result, "child-frame-src", "'self'"))
+		assert.Equal(t, 1, countDirectiveValue(result, "child-frame-src", "https://legacy.example.com"))
 	})
 }
 

@@ -78,6 +78,24 @@ apiClient.interceptors.request.use(
 
 // ==================== Response Interceptor ====================
 
+// 登录、注册与发码的 401 属于表单错误，交由页面显示；受保护接口仍走会话续期。
+function isPublicAuthSubmission(config?: InternalAxiosRequestConfig): boolean {
+  if (config?.method?.toLowerCase() !== 'post') return false
+  try {
+    const pathname = new URL(String(config.url || ''), window.location.origin).pathname.replace(/\/+$/, '')
+    return /\/auth\/(?:login(?:\/2fa)?|register|send-verify-code)$/.test(pathname)
+  } catch {
+    return false
+  }
+}
+
+// Retry-After 只接受整数秒；跨域部署未暴露该头或为 HTTP-date 形式时返回 undefined。
+const parseRetryAfterSeconds = (headers: unknown): number | undefined => {
+  const raw = (headers as Record<string, unknown> | undefined)?.['retry-after']
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw.trim())) return undefined
+  return Number(raw.trim())
+}
+
 apiClient.interceptors.response.use(
   (response: AxiosResponse) => {
     // Unwrap standard API response format { code, message, data }
@@ -93,6 +111,8 @@ apiClient.interceptors.response.use(
           status: response.status,
           code: apiResponse.code,
           message: apiResponse.message || 'Unknown error',
+          detail: resp.detail,
+          error: resp.error,
           reason: resp.reason,
           metadata: resp.metadata,
         })
@@ -162,7 +182,7 @@ apiClient.interceptors.response.use(
 
       // 401: Try to refresh the token if we have a refresh token
       // This handles TOKEN_EXPIRED, INVALID_TOKEN, TOKEN_REVOKED, etc.
-      if (status === 401 && !originalRequest._retry) {
+      if (status === 401 && !originalRequest._retry && !isPublicAuthSubmission(originalRequest)) {
         const refreshToken = localStorage.getItem('refresh_token')
         const isAuthEndpoint =
           url.includes('/auth/login') || url.includes('/auth/register') || url.includes('/auth/refresh')
@@ -186,7 +206,7 @@ apiClient.interceptors.response.use(
               originalRequest.headers.Authorization = `Bearer ${tokens.access_token}`
             }
             return apiClient(originalRequest)
-          } catch {
+          } catch (refreshError) {
             // A stale request must never destroy a session that was logged out or replaced while
             // its refresh was in flight (for example, when another tab signs in as another user).
             const sessionChanged =
@@ -198,6 +218,17 @@ apiClient.interceptors.response.use(
                 code: 'AUTH_SESSION_CHANGED',
                 message: 'Authentication session changed while refreshing.'
               })
+            }
+
+            if (axios.isAxiosError(refreshError)) {
+              const refreshStatus = refreshError.response?.status ?? 0
+              if (refreshStatus === 0 || refreshStatus === 429 || refreshStatus >= 500) {
+                return Promise.reject({
+                  status: refreshStatus,
+                  code: 'TOKEN_REFRESH_UNAVAILABLE',
+                  message: refreshError.response?.data?.message || refreshError.message
+                })
+              }
             }
 
             // Clear tokens and redirect to login
@@ -250,13 +281,16 @@ apiClient.interceptors.response.use(
         reason: apiData.reason,
         error: apiData.error,
         message: apiData.message || apiData.detail || error.message,
+        detail: apiData.detail,
         metadata: apiData.metadata,
+        retry_after_seconds: parseRetryAfterSeconds(error.response.headers),
       })
     }
 
     // Network error
     return Promise.reject({
       status: 0,
+      code: error.code || 'ERR_NETWORK',
       message: 'Network error. Please check your connection.'
     })
   }

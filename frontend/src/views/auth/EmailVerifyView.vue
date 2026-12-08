@@ -8,7 +8,7 @@
         </h2>
         <p class="mt-2 text-sm text-gray-500 dark:text-dark-400">
           {{ t('auth.sendCodeDesc') }}
-          <span class="font-medium text-gray-700 dark:text-gray-300">{{ email }}</span>
+          <span class="break-all font-medium text-gray-700 dark:text-gray-300">{{ email }}</span>
         </p>
       </div>
 
@@ -104,6 +104,8 @@
             @error="onCreateAccountTurnstileError"
           />
         </div>
+
+        <p v-if="errorMessage" role="alert" class="whitespace-pre-wrap break-words text-sm text-red-600 dark:text-red-400">{{ errorMessage }}</p>
 
         <!-- Submit Button -->
         <button
@@ -783,10 +785,17 @@ function buildEmailSuffixNotAllowedMessage(): string {
 }
 
 function buildRegistrationErrorMessage(error: unknown, fallback: string): string {
-  if (extractApiErrorCode(error) === 'EMAIL_DOMAIN_REGISTRATION_LIMIT') {
-    return t('auth.emailDomainRegistrationLimit')
-  }
-  return buildAuthErrorMessage(error, { fallback })
+  return buildAuthErrorMessage(error, {
+    fallback: () => {
+      if (extractApiErrorCode(error) === 'EMAIL_DOMAIN_REGISTRATION_LIMIT') {
+        return t('auth.emailDomainRegistrationLimit')
+      }
+      if (extractApiErrorCode(error) === 'EMAIL_BLOCKED') {
+        return t('auth.errors.EMAIL_BLOCKED')
+      }
+      return fallback
+    }
+  })
 }
 </script>
 

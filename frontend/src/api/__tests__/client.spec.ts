@@ -12,6 +12,7 @@ describe('API Client', () => {
 
   beforeEach(async () => {
     localStorage.clear()
+    sessionStorage.clear()
     window.history.replaceState({}, '', '/')
     // 每次测试重新导入以获取干净的模块状态
     vi.resetModules()
@@ -259,6 +260,58 @@ describe('API Client', () => {
       )
     })
 
+    it('业务错误信封保留原始详细信息和 error，不改变 message 优先级', async () => {
+      const body = {
+        code: 409,
+        message: 'Registration rejected',
+        detail: 'email already exists',
+        error: { message: 'mailbox already registered' },
+        reason: 'EMAIL_EXISTS',
+        metadata: { field: 'email' },
+      }
+      apiClient.defaults.adapter = vi.fn().mockResolvedValue({
+        status: 200, data: body, headers: {}, config: {}, statusText: 'OK',
+      })
+
+      await expect(apiClient.post('/auth/register')).rejects.toMatchObject(body)
+    })
+
+    it.each(['Registration rejected', undefined])('HTTP 错误保留 detail 与 error（message=%s）', async (message) => {
+      const body = {
+        code: 409,
+        message,
+        detail: 'email already exists',
+        error: 'mailbox already registered',
+        reason: 'EMAIL_EXISTS',
+      }
+      apiClient.defaults.adapter = vi.fn().mockImplementation(async (config) => {
+        throw { response: { status: 409, data: body }, config, message: 'Request failed with status code 409' }
+      })
+
+      await expect(apiClient.post('/auth/register')).rejects.toMatchObject({
+        ...body, message: message || body.detail, status: 409,
+      })
+    })
+
+    it.each([
+      ['17', 17],
+      ['Wed, 21 Oct 2026 07:28:00 GMT', undefined],
+      [undefined, undefined],
+    ])('429 结构化错误携带 Retry-After 秒数（%s）', async (retryAfter, expected) => {
+      apiClient.defaults.adapter = vi.fn().mockRejectedValueOnce({
+        response: {
+          status: 429,
+          data: { code: 'RATE_LIMITED', message: 'Too many requests' },
+          headers: retryAfter === undefined ? {} : { 'retry-after': retryAfter },
+        },
+        config: { url: '/usage', headers: {} },
+      })
+
+      const error = await apiClient.get('/usage').catch((err) => err)
+      expect(error).toMatchObject({ status: 429, code: 'RATE_LIMITED', message: 'Too many requests' })
+      expect(error.retry_after_seconds).toBe(expected)
+    })
+
     it('部署与运营合规未确认时广播事件且保留登录态', async () => {
       localStorage.setItem('auth_token', 'admin-token')
       const listener = vi.fn()
@@ -310,7 +363,7 @@ describe('API Client', () => {
   // --- 401 Token 刷新 ---
 
   describe('401 Token 刷新', () => {
-    it('无 refresh_token 时 401 清除 localStorage', async () => {
+    it.each(['/test', '/auth/me'])('受保护接口 %s 无 refresh_token 时 401 清除会话并跳转', async (url) => {
       localStorage.setItem('auth_token', 'expired-token')
       // 不设置 refresh_token
 
@@ -327,16 +380,18 @@ describe('API Client', () => {
           data: { code: 'TOKEN_EXPIRED', message: 'Token expired' },
         },
         config: {
-          url: '/test',
+          url,
           headers: { Authorization: 'Bearer expired-token' },
         },
         code: 'ERR_BAD_REQUEST',
       })
       apiClient.defaults.adapter = adapter
 
-      await expect(apiClient.get('/test')).rejects.toBeDefined()
+      await expect(apiClient.get(url)).rejects.toBeDefined()
 
       expect(localStorage.getItem('auth_token')).toBeNull()
+      expect(window.location.href).toBe('/login')
+      expect(sessionStorage.getItem('auth_expired')).toBe('1')
 
       // 恢复 location
       Object.defineProperty(window, 'location', {
@@ -345,7 +400,7 @@ describe('API Client', () => {
       })
     })
 
-    it('有 refresh_token 时刷新并重试原请求', async () => {
+    it.each(['/test', '/auth/me'])('受保护接口 %s 有 refresh_token 时刷新并重试', async (url) => {
       localStorage.setItem('auth_token', 'expired-token')
       localStorage.setItem('refresh_token', 'refresh-token')
       localStorage.setItem('token_expires_at', String(Date.now() - 1))
@@ -358,7 +413,7 @@ describe('API Client', () => {
             data: { code: 'TOKEN_EXPIRED', message: 'Token expired' },
           },
           config: {
-            url: '/test',
+            url,
             headers: { Authorization: 'Bearer expired-token' },
           },
           code: 'ERR_BAD_REQUEST',
@@ -384,12 +439,131 @@ describe('API Client', () => {
         },
       })
 
-      await expect(apiClient.get('/test')).resolves.toMatchObject({ data: { ok: true } })
+      await expect(apiClient.get(url)).resolves.toMatchObject({ data: { ok: true } })
 
       expect(adapter).toHaveBeenCalledTimes(2)
       expect(localStorage.getItem('auth_token')).toBe('new-token')
       expect(localStorage.getItem('refresh_token')).toBe('new-refresh-token')
       expect(adapter.mock.calls[1][0].headers.get('Authorization')).toBe('Bearer new-token')
+    })
+
+    it.each([
+      '/auth/login',
+      '/auth/login/2fa',
+      '/auth/register',
+      '/auth/send-verify-code',
+      '/api/v1/auth/register?source=email',
+      '/api/v1/auth/send-verify-code/?retry=1',
+      'https://api.example.test/api/v1/auth/login?source=web',
+      'https://api.example.test/custom/api/auth/login/2fa?step=verify',
+    ])('公开认证提交 %s 的 401 原文直通，不刷新或跳转', async (url) => {
+      const stored = {
+        auth_token: 'existing-access', refresh_token: 'existing-refresh',
+        auth_user: JSON.stringify({ id: 7 }), token_expires_at: '123',
+      }
+      for (const [key, value] of Object.entries(stored)) localStorage.setItem(key, value)
+      const originalLocation = window.location
+      const location = { ...originalLocation, pathname: '/register', href: '/register' }
+      Object.defineProperty(window, 'location', { value: location, writable: true })
+      const refresh = await import('@/api/tokenRefresh')
+      const refreshSpy = vi.spyOn(refresh, 'refreshAuthTokens')
+      const body = {
+        code: 401, reason: 'INVALID_CREDENTIALS', message: 'invalid email or password',
+        detail: 'Original server detail', error: { message: 'Original nested error' },
+        metadata: { field: 'password' },
+      }
+      const adapter = vi.fn().mockImplementation(async (config) => {
+        throw { response: { status: 401, data: body }, config, message: 'Request failed with status code 401' }
+      })
+      apiClient.defaults.adapter = adapter
+      try {
+        await expect(apiClient.post(url, { email: 'qa@example.test' })).rejects.toMatchObject({ ...body, status: 401 })
+        expect(adapter).toHaveBeenCalledOnce()
+        expect(refreshSpy).not.toHaveBeenCalled()
+        expect(location.href).toBe('/register')
+        for (const [key, value] of Object.entries(stored)) expect(localStorage.getItem(key)).toBe(value)
+        expect(sessionStorage.getItem('auth_expired')).toBeNull()
+      } finally {
+        Object.defineProperty(window, 'location', { value: originalLocation, writable: true })
+      }
+    })
+
+    it.each([
+      { method: 'get', url: '/auth/login' },
+      { method: 'post', url: '/auth/login/extra' },
+      { method: 'post', url: '/auth/refresh' },
+      { method: 'post', url: '/auth/oauth/bind-token' },
+    ])('未豁免的 $method $url 继续执行原有 401 会话清理', async ({ method, url }) => {
+      localStorage.setItem('auth_token', 'expired-token')
+      const originalLocation = window.location
+      const location = { ...originalLocation, pathname: '/dashboard', href: '/dashboard' }
+      Object.defineProperty(window, 'location', { value: location, writable: true })
+      apiClient.defaults.adapter = vi.fn().mockImplementation(async (config) => {
+        throw { response: { status: 401, data: { message: 'Token expired' } }, config }
+      })
+      try {
+        await expect(apiClient.request({ method, url })).rejects.toMatchObject({ status: 401, message: 'Token expired' })
+        expect(localStorage.getItem('auth_token')).toBeNull()
+        expect(location.href).toBe('/login')
+      } finally {
+        Object.defineProperty(window, 'location', { value: originalLocation, writable: true })
+      }
+    })
+
+    it.each([429, 500, 503, 0])('刷新暂时失败（%s）时保留会话并返回实际状态', async (status) => {
+      localStorage.setItem('auth_token', 'expired-token')
+      localStorage.setItem('refresh_token', 'refresh-token')
+      localStorage.setItem('auth_user', JSON.stringify({ id: 7 }))
+      localStorage.setItem('token_expires_at', '123')
+      const refreshError = new axios.AxiosError('Refresh unavailable', 'ERR_NETWORK')
+      if (status) {
+        refreshError.response = {
+          status, data: { message: 'Please try again later' }, statusText: '',
+          headers: {}, config: { headers: new axios.AxiosHeaders() },
+        }
+      }
+      const refresh = await import('@/api/tokenRefresh')
+      vi.spyOn(refresh, 'refreshAuthTokens').mockRejectedValueOnce(refreshError)
+      const adapter = vi.fn().mockRejectedValueOnce({
+        response: { status: 401, data: { code: 'TOKEN_EXPIRED' } },
+        config: { url: '/test', headers: { Authorization: 'Bearer expired-token' } },
+      })
+      apiClient.defaults.adapter = adapter
+
+      await expect(apiClient.get('/test')).rejects.toMatchObject({
+        status, code: 'TOKEN_REFRESH_UNAVAILABLE',
+        message: status ? 'Please try again later' : 'Refresh unavailable',
+      })
+      expect(adapter).toHaveBeenCalledTimes(1)
+      expect(localStorage.getItem('auth_token')).toBe('expired-token')
+      expect(localStorage.getItem('refresh_token')).toBe('refresh-token')
+      expect(localStorage.getItem('auth_user')).toBe(JSON.stringify({ id: 7 }))
+      expect(localStorage.getItem('token_expires_at')).toBe('123')
+      expect(sessionStorage.getItem('auth_expired')).toBeNull()
+      expect(window.location.pathname).toBe('/')
+    })
+
+    it.each([401, 403, null])('刷新被拒绝（%s）时仍清除失效会话', async (status) => {
+      window.history.replaceState({}, '', '/login')
+      localStorage.setItem('auth_token', 'expired-token')
+      localStorage.setItem('refresh_token', 'refresh-token')
+      localStorage.setItem('auth_user', JSON.stringify({ id: 7 }))
+      localStorage.setItem('token_expires_at', '123')
+      const refreshError = status
+        ? Object.assign(new axios.AxiosError('Refresh rejected'), { response: { status } })
+        : new Error('Invalid refresh response')
+      const refresh = await import('@/api/tokenRefresh')
+      vi.spyOn(refresh, 'refreshAuthTokens').mockRejectedValueOnce(refreshError)
+      apiClient.defaults.adapter = vi.fn().mockRejectedValueOnce({
+        response: { status: 401, data: { code: 'TOKEN_EXPIRED' } },
+        config: { url: '/test', headers: { Authorization: 'Bearer expired-token' } },
+      })
+
+      await expect(apiClient.get('/test')).rejects.toMatchObject({ status: 401, code: 'TOKEN_REFRESH_FAILED' })
+      for (const key of ['auth_token', 'refresh_token', 'auth_user', 'token_expires_at']) {
+        expect(localStorage.getItem(key)).toBeNull()
+      }
+      expect(sessionStorage.getItem('auth_expired')).toBe('1')
     })
 
     it('刷新期间换号时旧请求不会清除新会话', async () => {
@@ -437,9 +611,9 @@ describe('API Client', () => {
   // --- 网络错误 ---
 
   describe('网络错误', () => {
-    it('网络错误返回 status 0 的错误', async () => {
+    it.each(['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT', undefined])('网络错误保留错误码 %s', async (code) => {
       const adapter = vi.fn().mockRejectedValue({
-        code: 'ERR_NETWORK',
+        code,
         message: 'Network Error',
         config: { url: '/test' },
         // 没有 response
@@ -449,6 +623,7 @@ describe('API Client', () => {
       await expect(apiClient.get('/test')).rejects.toEqual(
         expect.objectContaining({
           status: 0,
+          code: code || 'ERR_NETWORK',
           message: 'Network error. Please check your connection.',
         })
       )

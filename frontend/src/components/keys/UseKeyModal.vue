@@ -1,8 +1,7 @@
 <template>
-  <BaseDialog
-    :show="show"
-    :title="t('keys.useKeyModal.title')"
-    width="wide"
+  <component
+    :is="embedded ? 'div' : BaseDialog"
+    v-bind="embedded ? {} : { show, title: t(quickSetup ? 'keys.oneClickSetup.title' : 'keys.useKeyModal.title'), width: 'wide' }"
     @close="emit('close')"
   >
     <div class="space-y-4">
@@ -23,21 +22,65 @@
 
       <!-- Platform-specific content -->
       <template v-else>
+        <template v-if="quickSetup && !embedded">
+          <section class="rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-dark-600 dark:bg-dark-800" data-testid="setup-connection">
+            <div class="mb-3 flex flex-wrap items-center gap-2">
+              <span class="min-w-0 break-words font-medium text-gray-900 [overflow-wrap:anywhere] dark:text-white">{{ keyName || t('keys.apiKey') }}</span>
+              <span v-if="groupName" class="min-w-0 break-words rounded-md bg-white px-2 py-0.5 text-xs [overflow-wrap:anywhere] text-gray-600 ring-1 ring-gray-200 dark:bg-dark-700 dark:text-gray-300 dark:ring-dark-600">{{ groupName }}</span>
+            </div>
+            <dl class="space-y-3 text-sm">
+              <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+                <dt class="w-20 shrink-0 text-gray-500 dark:text-gray-400">{{ t('keys.oneClickSetup.endpoint') }}</dt>
+                <dd class="flex min-w-0 flex-1 items-center gap-2">
+                  <code class="min-w-0 flex-1 break-all text-gray-800 dark:text-gray-200">{{ connectionBaseUrl }}</code>
+                  <button type="button" class="btn btn-secondary btn-sm shrink-0" data-testid="copy-setup-endpoint" @click="copyContent(connectionBaseUrl, -1)">{{ t(copiedIndex === -1 ? 'keys.useKeyModal.copied' : 'keys.useKeyModal.copy') }}</button>
+                </dd>
+              </div>
+              <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+                <dt class="w-20 shrink-0 text-gray-500 dark:text-gray-400">API Key</dt>
+                <dd class="flex min-w-0 flex-1 items-center gap-2">
+                  <code class="min-w-0 flex-1 break-all text-gray-800 dark:text-gray-200" data-testid="setup-masked-key">{{ maskApiKey(apiKey) }}</code>
+                  <button type="button" class="btn btn-secondary btn-sm shrink-0" :disabled="!apiKey" data-testid="copy-setup-key" @click="copyContent(apiKey, -2)">{{ t(copiedIndex === -2 ? 'keys.useKeyModal.copied' : 'keys.useKeyModal.copy') }}</button>
+                </dd>
+              </div>
+            </dl>
+          </section>
+          <div class="grid grid-cols-2 gap-1 rounded-xl bg-gray-100 p-1 dark:bg-dark-700" role="group" :aria-label="t('keys.oneClickSetup.method')">
+            <button v-for="mode in setupModes" :key="mode" type="button" :data-testid="`setup-mode-${mode}`" :aria-pressed="setupMode === mode" :class="['rounded-lg px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500', setupMode === mode ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-800 dark:text-primary-300' : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white']" @click="setupMode = mode">{{ t(`keys.oneClickSetup.${mode}`) }}</button>
+          </div>
+          <section v-if="setupMode === 'import'" class="rounded-xl border border-gray-200 p-5 dark:border-dark-600" data-testid="setup-import-panel">
+            <div class="flex items-start gap-3">
+              <span class="rounded-lg bg-primary-50 p-2 text-primary-600 dark:bg-primary-900/20 dark:text-primary-400"><Icon name="upload" size="lg" /></span>
+              <div class="min-w-0">
+                <h4 class="font-medium text-gray-900 dark:text-white">{{ t('keys.oneClickSetup.importTitle') }}</h4>
+                <p class="mt-1 text-sm leading-6 text-gray-500 dark:text-gray-400">{{ t('keys.oneClickSetup.importDescription') }}</p>
+              </div>
+            </div>
+            <div class="mt-5 flex flex-wrap items-center gap-3">
+              <button type="button" class="btn btn-primary" :disabled="!apiKey" data-testid="setup-open-ccs" @click="emit('ccs-import')">{{ t('keys.oneClickSetup.chooseClient') }}</button>
+              <a href="https://github.com/farion1231/cc-switch/releases" target="_blank" rel="noopener noreferrer" class="text-sm text-primary-600 underline underline-offset-4 dark:text-primary-400">{{ t('keys.oneClickSetup.downloadCcs') }}</a>
+            </div>
+            <p class="mt-4 text-xs leading-5 text-gray-500 dark:text-gray-400">{{ t('keys.oneClickSetup.importHint') }}</p>
+          </section>
+        </template>
+        <template v-if="embedded || !quickSetup || setupMode === 'commands'">
+        <p v-if="quickSetup && !embedded" class="text-sm text-gray-500 dark:text-gray-400">{{ t('keys.oneClickSetup.commandsHint') }}</p>
         <!-- Description -->
-        <p class="text-sm text-gray-600 dark:text-gray-400">
+        <p v-if="!embedded" class="text-sm text-gray-600 dark:text-gray-400">
           {{ platformDescription }}
         </p>
 
         <!-- Client Tabs -->
-        <div v-if="clientTabs.length" class="overflow-x-auto border-b border-gray-200 dark:border-dark-700">
+        <div v-if="!embedded && clientTabs.length" class="overflow-x-auto border-b border-gray-200 dark:border-dark-700">
           <nav class="-mb-px flex min-w-max gap-4 sm:gap-6" aria-label="Client">
             <button
               v-for="tab in clientTabs"
               :key="tab.id"
               type="button"
               @click="activeClientTab = tab.id"
+              :aria-pressed="activeClientTab === tab.id"
               :class="[
-                'whitespace-nowrap py-2.5 px-1 border-b-2 font-medium text-sm transition-colors',
+                'whitespace-nowrap py-2.5 px-1 border-b-2 font-medium text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500',
                 activeClientTab === tab.id
                   ? 'border-primary-500 text-primary-600 dark:text-primary-400'
                   : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
@@ -111,7 +154,7 @@
         </div>
 
         <!-- OS/Shell Tabs -->
-        <div v-if="showShellTabs" class="overflow-x-auto border-b border-gray-200 dark:border-dark-700">
+        <div v-if="!embedded && showShellTabs" class="overflow-x-auto border-b border-gray-200 dark:border-dark-700">
           <nav class="-mb-px flex min-w-max gap-4" aria-label="Tabs">
             <button
               v-for="tab in currentTabs"
@@ -119,7 +162,7 @@
               type="button"
               @click="activeTab = tab.id"
               :class="[
-                'whitespace-nowrap py-2.5 px-1 border-b-2 font-medium text-sm transition-colors',
+                'whitespace-nowrap py-2.5 px-1 border-b-2 font-medium text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500',
                 activeTab === tab.id
                   ? 'border-primary-500 text-primary-600 dark:text-primary-400'
                   : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
@@ -133,6 +176,8 @@
           </nav>
         </div>
 
+        <p v-if="configurationError" role="alert" data-testid="setup-configuration-error" class="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{{ configurationError }}</p>
+        <p v-if="embedded && currentFiles.length" class="text-xs text-gray-500 dark:text-gray-400">{{ t('keys.quickSetup.secretExportHint') }}</p>
         <!-- Code Blocks (Stacked for multi-file platforms) -->
         <div class="space-y-4">
           <div
@@ -149,6 +194,7 @@
               <!-- Code Header -->
               <div class="flex items-center justify-between px-4 py-2 bg-gray-800 dark:bg-dark-800 border-b border-gray-700 dark:border-dark-700">
                 <span class="min-w-0 truncate text-xs text-gray-400 font-mono">{{ file.path }}</span>
+                <button v-if="embedded && downloadableFileName(file.path)" type="button" class="ml-auto mr-2 shrink-0 text-xs text-gray-300 hover:text-white" data-testid="download-setup-file" @click="downloadConfigFile(file)">{{ t('keys.quickSetup.downloadFile') }}</button>
                 <button
                   type="button"
                   @click="copyContent(file.content, index)"
@@ -167,10 +213,81 @@
                 </button>
               </div>
               <!-- Code Content -->
-              <pre class="p-4 text-sm font-mono text-gray-100 overflow-x-auto"><code v-if="file.highlighted" v-html="file.highlighted"></code><code v-else v-text="file.content"></code></pre>
+              <pre class="p-4 text-sm font-mono text-gray-100 overflow-x-auto"><code v-if="file.highlighted && !maskSecrets" v-html="file.highlighted"></code><code v-else v-text="previewContent(file.content)"></code></pre>
             </div>
           </div>
         </div>
+
+        <section
+          v-if="showCodexModelCatalog"
+          data-testid="codex-model-catalog"
+          class="overflow-hidden rounded-lg border border-gray-200 bg-gray-50 dark:border-dark-700 dark:bg-dark-800/50"
+        >
+          <div class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div class="min-w-0">
+              <h3 class="text-sm font-medium text-gray-900 dark:text-white">
+                {{ t('keys.useKeyModal.codexModelCatalog.title') }}
+              </h3>
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                {{ t('keys.useKeyModal.codexModelCatalog.description') }}
+              </p>
+              <p class="mt-1 truncate font-mono text-xs text-gray-700 dark:text-gray-300">
+                {{ codexModelCatalogMode === 'remote' ? codexModelCatalogUrl : codexModelCatalogPath }}
+              </p>
+              <select
+                v-model="codexModelCatalogMode"
+                data-testid="codex-model-catalog-mode"
+                :aria-label="t('keys.useKeyModal.codexModelCatalog.mode')"
+                class="input mt-2 text-sm"
+              >
+                <option value="remote" :disabled="codexModelCatalogOversized">{{ t('keys.useKeyModal.codexModelCatalog.remote') }}</option>
+                <option value="file">{{ t('keys.useKeyModal.codexModelCatalog.local') }}</option>
+              </select>
+              <p v-if="codexModelCatalogOversized" class="mt-2 text-xs text-amber-700 dark:text-amber-300">
+                {{ t('keys.useKeyModal.codexModelCatalog.oversized') }}
+              </p>
+            </div>
+            <button
+              v-if="codexModelManifestState === 'ready'"
+              type="button"
+              class="btn btn-primary min-h-9 flex-shrink-0 px-3 text-xs"
+              @click="downloadCodexModelManifest"
+            >
+              <Icon name="download" size="sm" class="mr-1.5" />
+              {{ t('keys.useKeyModal.codexModelCatalog.download') }}
+            </button>
+            <button
+              v-else
+              type="button"
+              data-testid="codex-model-catalog-fetch"
+              class="btn btn-primary min-h-9 flex-shrink-0 px-3 text-xs"
+              :disabled="codexModelManifestState === 'loading' || !apiKey"
+              @click="loadCodexModelManifest"
+            >
+              <Icon
+                name="refresh"
+                size="sm"
+                class="mr-1.5"
+                :class="codexModelManifestState === 'loading' ? 'animate-spin' : ''"
+              />
+              {{ codexModelManifestState === 'error'
+                ? t('keys.useKeyModal.codexModelCatalog.retry')
+                : t('keys.useKeyModal.codexModelCatalog.fetch') }}
+            </button>
+          </div>
+          <p
+            v-if="codexModelManifestState === 'ready'"
+            class="border-t border-gray-200 px-4 py-2 text-xs text-emerald-700 dark:border-dark-700 dark:text-emerald-300"
+          >
+            {{ t('keys.useKeyModal.codexModelCatalog.modelsCount', { count: codexModelManifestModelCount }) }}
+          </p>
+          <p
+            v-else-if="codexModelManifestState === 'error'"
+            class="border-t border-red-200 px-4 py-2 text-xs text-red-700 dark:border-red-900 dark:text-red-300"
+          >
+            {{ t('keys.useKeyModal.codexModelCatalog.errorDescription') }}
+          </p>
+        </section>
 
         <!-- Usage Note -->
         <div v-if="showPlatformNote" class="flex items-start gap-3 p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800">
@@ -179,10 +296,11 @@
             {{ platformNote }}
           </p>
         </div>
+        </template>
       </template>
     </div>
 
-    <template #footer>
+    <template v-if="!embedded" #footer>
       <div class="flex justify-end">
         <button
           @click="emit('close')"
@@ -192,27 +310,49 @@
         </button>
       </div>
     </template>
-  </BaseDialog>
+  </component>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, h, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { saveAs } from 'file-saver'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
+import { maskApiKey } from '@/utils/maskApiKey'
+import { normalizeKeySetupBaseUrl } from '@/utils/keySetupClients'
+import { buildCodexModelCatalogUrl, fetchCodexModelsManifest } from '@/api/codex'
 import type { GroupPlatform } from '@/types'
+import { buildCodexApiKeyAuthConfig } from '@/utils/codexAuthConfig'
+import {
+  findCodexCatalogModel,
+  formatCodexReasoningEffortTomlLine,
+  parseCodexCatalogModels,
+  selectCodexConfigReasoningEffort
+} from '@/utils/codexCatalogConfig'
 
 interface Props {
   show: boolean
   apiKey: string
   baseUrl: string
   platform: GroupPlatform | null
+  claudeCodeOnly?: boolean
   allowMessagesDispatch?: boolean
+  quickSetup?: boolean
+  keyName?: string
+  groupName?: string
+  hideCcsImport?: boolean
+  embedded?: boolean
+  selectedClient?: string
+  selectedShell?: string
+  selectedModel?: string
+  maskSecrets?: boolean
 }
 
 interface Emits {
   (e: 'close'): void
+  (e: 'ccs-import'): void
 }
 
 interface TabConfig {
@@ -235,13 +375,70 @@ const { t } = useI18n()
 const { copyToClipboard: clipboardCopy } = useClipboard()
 
 const copiedIndex = ref<number | null>(null)
+const setupMode = ref<'import' | 'commands'>('import')
+const ccsImportUnavailable = computed(() => props.hideCcsImport || props.platform === 'typesafe')
+const setupModes = computed(() => ccsImportUnavailable.value ? ['commands'] as const : ['import', 'commands'] as const)
+const normalizedBaseRoot = computed(() => {
+  try {
+    return normalizeKeySetupBaseUrl(props.baseUrl || window.location.origin, props.platform)
+  } catch {
+    return ''
+  }
+})
+const connectionBaseUrl = computed(() => {
+  const baseUrl = normalizedBaseRoot.value
+  if (!baseUrl) return ''
+  return props.platform === 'antigravity' ? `${baseUrl}/antigravity` : baseUrl
+})
+// 重新打开或更换密钥时重置接入方式，避免显示上一条密钥的复制状态。
+watch(() => [props.show, props.apiKey, ccsImportUnavailable.value], () => {
+  setupMode.value = ccsImportUnavailable.value ? 'commands' : 'import'
+  copiedIndex.value = null
+}, { immediate: true })
 const activeTab = ref<string>('unix')
 const activeClientTab = ref<string>('claude')
 type CodexAuthMode = 'legacy' | 'api-key'
-const codexAuthMode = ref<CodexAuthMode>('legacy')
+const codexAuthMode = ref<CodexAuthMode>('api-key')
+type CodexModelManifestState = 'idle' | 'loading' | 'ready' | 'error'
+const codexModelManifestState = ref<CodexModelManifestState>('idle')
+const codexModelManifestContent = ref('')
+const codexModelManifestModelCount = ref(0)
+const codexModelCatalogMode = ref<'remote' | 'file'>('remote')
+const codexModelManifestResponseBytes = ref(0)
+const codexModelCatalogOversized = computed(() => codexModelManifestResponseBytes.value > 1024 * 1024)
+const codexModelCatalogUrl = computed(() => buildCodexModelCatalogUrl(props.baseUrl))
+const codexLocalCatalogToml = computed(() => codexModelCatalogMode.value === 'file'
+  ? `model_catalog_json = "${CODEX_MODEL_CATALOG_CONFIG_PATH}"\n`
+  : '')
+let codexModelManifestController: AbortController | null = null
+let codexModelManifestRequestID = 0
+
+const showCodexModelCatalog = computed(() =>
+  props.show &&
+  (props.embedded || !props.quickSetup || setupMode.value === 'commands') &&
+  (activeClientTab.value === 'codex' ||
+    (props.platform === 'openai' && activeClientTab.value === 'codex-ws'))
+)
+
+const codexModelCatalogPath = computed(() => {
+  const isWindows = activeTab.value === 'windows'
+  const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
+  return joinConfigPath(configDir, 'codex-models.json', isWindows)
+})
+
+// Codex expands a leading ~/ on every platform but not %userprofile%, which it
+// resolves relative to the config directory, so config.toml always uses ~/.
+const CODEX_MODEL_CATALOG_CONFIG_PATH = '~/.codex/codex-models.json'
+
+const codexManifestContext = computed(() => {
+  if (!showCodexModelCatalog.value) return ''
+  return `${props.platform}|${props.baseUrl}|${props.apiKey}`
+})
 
 // Reset tabs when platform changes
 const defaultClientTab = computed(() => {
+  if (props.platform === 'typesafe') return 'systemone'
+  if (props.claudeCodeOnly) return 'claude'
   switch (props.platform) {
     case 'openai':
       return 'codex'
@@ -256,21 +453,24 @@ const defaultClientTab = computed(() => {
   }
 })
 
-watch(() => props.platform, () => {
+watch(() => [props.platform, props.claudeCodeOnly], () => {
   activeTab.value = 'unix'
   activeClientTab.value = defaultClientTab.value
-  codexAuthMode.value = 'legacy'
+  codexAuthMode.value = 'api-key'
 }, { immediate: true })
 
 watch(() => props.show, (show) => {
   if (show) {
-    codexAuthMode.value = 'legacy'
+    codexAuthMode.value = 'api-key'
+  } else {
+    resetCodexModelManifest()
   }
 })
 
-// Reset shell tab when client changes
-watch(activeClientTab, () => {
-  activeTab.value = 'unix'
+watch(codexManifestContext, (context, previousContext) => {
+  if (context !== previousContext) {
+    resetCodexModelManifest()
+  }
 })
 
 // Icon components
@@ -338,6 +538,12 @@ const SparkleIcon = {
 
 const clientTabs = computed((): TabConfig[] => {
   if (!props.platform) return []
+  if (props.platform === 'typesafe') {
+    return [{ id: 'systemone', label: t('keys.useKeyModal.cliTabs.systemOne'), icon: TerminalIcon }]
+  }
+  if (props.claudeCodeOnly) {
+    return [{ id: 'claude', label: t('keys.useKeyModal.cliTabs.claudeCode'), icon: TerminalIcon }]
+  }
   switch (props.platform) {
     case 'openai': {
       const tabs: TabConfig[] = [
@@ -353,12 +559,14 @@ const clientTabs = computed((): TabConfig[] => {
     case 'gemini':
       return [
         { id: 'gemini', label: t('keys.useKeyModal.cliTabs.geminiCli'), icon: SparkleIcon },
+        { id: 'codex', label: t('keys.useKeyModal.cliTabs.codexCli'), icon: TerminalIcon },
         { id: 'opencode', label: t('keys.useKeyModal.cliTabs.opencode'), icon: TerminalIcon }
       ]
     case 'antigravity':
       return [
         { id: 'claude', label: t('keys.useKeyModal.cliTabs.claudeCode'), icon: TerminalIcon },
         { id: 'gemini', label: t('keys.useKeyModal.cliTabs.geminiCli'), icon: SparkleIcon },
+        { id: 'codex', label: t('keys.useKeyModal.cliTabs.codexCli'), icon: TerminalIcon },
         { id: 'opencode', label: t('keys.useKeyModal.cliTabs.opencode'), icon: TerminalIcon }
       ]
     case 'grok':
@@ -368,9 +576,18 @@ const clientTabs = computed((): TabConfig[] => {
         { id: 'codex', label: t('keys.useKeyModal.cliTabs.codexCli'), icon: TerminalIcon },
         { id: 'opencode', label: t('keys.useKeyModal.cliTabs.opencode'), icon: TerminalIcon }
       ]
+    case 'deepseek':
+    case 'minimax':
+    case 'composite':
+      return [
+        { id: 'claude', label: t('keys.useKeyModal.cliTabs.claudeCode'), icon: TerminalIcon },
+        { id: 'codex', label: t('keys.useKeyModal.cliTabs.codexCli'), icon: TerminalIcon },
+        { id: 'opencode', label: t('keys.useKeyModal.cliTabs.opencode'), icon: TerminalIcon }
+      ]
     default:
       return [
         { id: 'claude', label: t('keys.useKeyModal.cliTabs.claudeCode'), icon: TerminalIcon },
+        { id: 'codex', label: t('keys.useKeyModal.cliTabs.codexCli'), icon: TerminalIcon },
         { id: 'opencode', label: t('keys.useKeyModal.cliTabs.opencode'), icon: TerminalIcon }
       ]
   }
@@ -404,7 +621,76 @@ const currentTabs = computed(() => {
   return shellTabs
 })
 
+// 外部面板只能选择当前分组支持的客户端；旧入口仍由内部页签控制。
+watch([() => props.selectedClient, clientTabs], () => {
+  const supported = clientTabs.value.map(tab => tab.id)
+  if (props.platform === 'typesafe') {
+    activeClientTab.value = 'systemone'
+  } else if (props.claudeCodeOnly) {
+    activeClientTab.value = 'claude'
+  } else if (props.selectedClient !== undefined) {
+    activeClientTab.value = supported.includes(props.selectedClient)
+      ? props.selectedClient
+      : defaultClientTab.value
+  } else if (!supported.includes(activeClientTab.value)) {
+    activeClientTab.value = defaultClientTab.value
+  }
+}, { immediate: true })
+
+watch([() => props.selectedShell, currentTabs, activeClientTab], () => {
+  const supported = currentTabs.value.map(tab => tab.id)
+  if (props.selectedShell !== undefined) {
+    activeTab.value = supported.includes(props.selectedShell) ? props.selectedShell : 'unix'
+  } else {
+    activeTab.value = 'unix'
+  }
+}, { immediate: true })
+
+const customModel = computed(() => props.selectedModel?.trim() || '')
+const configurationError = computed(() => {
+  const model = customModel.value
+  const invalidCharacter = Array.from(model).some(char => {
+    const code = char.codePointAt(0) || 0
+    return code < 32 || (code >= 127 && code <= 159) || (code >= 0xd800 && code <= 0xdfff)
+  })
+  if (Array.from(model).length > 256 || invalidCharacter) return t('keys.quickSetup.invalidModel')
+  // CMD 的变量展开无法在交互式与批处理环境中统一转义，提示切换安全的 Shell。
+  if (activeTab.value === 'cmd' && /[%!\"]/.test(model)) return t('keys.quickSetup.invalidModelCmd')
+  if (props.platform === 'typesafe' && activeTab.value === 'cmd' && (/[&|<>^()]/.test(model) || /[\r\n%!"&|<>^()\\]/.test(props.apiKey))) {
+    return t('keys.useKeyModal.typesafe.cmdUnsupported')
+  }
+  if (!normalizedBaseRoot.value || (activeTab.value === 'cmd' && /[%!\"]/.test(normalizedBaseRoot.value))) {
+    return t('keys.quickSetup.invalidEndpoint')
+  }
+  return ''
+})
+
+function quoteShellValue(value: string, shell = activeTab.value): string {
+  if (shell === 'powershell' || shell === 'windows') {
+    return `"${value.replace(/[`"$]/g, '`$&')}"`
+  }
+  // 普通值保持旧配置外观；其余值用单引号禁用变量、命令替换和交互式历史展开。
+  if (/^[a-zA-Z0-9_./:@+=,-]*$/.test(value)) return `"${value}"`
+  return `'${value.replace(/'/g, "'\"'\"'")}'`
+}
+
+function environmentLine(name: string, value: string, shell = activeTab.value): string {
+  if (shell === 'cmd') {
+    return /[&|<>^() ]/.test(value) ? `set "${name}=${value}"` : `set ${name}=${value}`
+  }
+  return `${shell === 'powershell' || shell === 'windows' ? '$env:' : 'export '}${name}=${quoteShellValue(value, shell)}`
+}
+
 const platformDescription = computed(() => {
+  if (props.claudeCodeOnly && props.platform !== 'typesafe') return t('keys.useKeyModal.description')
+  if (activeClientTab.value === 'codex' &&
+    props.platform !== 'openai' &&
+    props.platform !== 'grok' &&
+    props.platform !== 'deepseek' &&
+    props.platform !== 'minimax' &&
+    props.platform !== 'composite') {
+    return t('keys.useKeyModal.routedCodex.description')
+  }
   switch (props.platform) {
     case 'openai':
       if (activeClientTab.value === 'claude') {
@@ -423,12 +709,35 @@ const platformDescription = computed(() => {
         return t('keys.useKeyModal.grok.codexDescription')
       }
       return t('keys.useKeyModal.grok.description')
+    case 'deepseek':
+      return activeClientTab.value === 'codex'
+        ? t('keys.useKeyModal.deepseek.codexDescription')
+        : t('keys.useKeyModal.deepseek.description')
+    case 'minimax':
+      return activeClientTab.value === 'codex'
+        ? t('keys.useKeyModal.minimax.codexDescription')
+        : t('keys.useKeyModal.minimax.description')
+    case 'composite':
+      return activeClientTab.value === 'codex'
+        ? t('keys.useKeyModal.composite.codexDescription')
+        : t('keys.useKeyModal.composite.description')
+    case 'typesafe':
+      return t('keys.useKeyModal.typesafe.description')
     default:
       return t('keys.useKeyModal.description')
   }
 })
 
 const platformNote = computed(() => {
+  if (props.claudeCodeOnly && props.platform !== 'typesafe') return t('keys.useKeyModal.note')
+  if (activeClientTab.value === 'codex' &&
+    props.platform !== 'openai' &&
+    props.platform !== 'grok' &&
+    props.platform !== 'deepseek' &&
+    props.platform !== 'minimax' &&
+    props.platform !== 'composite') {
+    return t('keys.useKeyModal.routedCodex.note')
+  }
   switch (props.platform) {
     case 'openai':
       if (activeClientTab.value === 'claude') {
@@ -460,12 +769,90 @@ const platformNote = computed(() => {
         return t('keys.useKeyModal.grok.noteWindows')
       }
       return t('keys.useKeyModal.grok.note')
+    case 'deepseek':
+      return activeClientTab.value === 'codex'
+        ? t('keys.useKeyModal.deepseek.codexNote')
+        : t('keys.useKeyModal.note')
+    case 'minimax':
+      return activeClientTab.value === 'codex'
+        ? t('keys.useKeyModal.minimax.codexNote')
+        : t('keys.useKeyModal.note')
+    case 'composite':
+      return activeClientTab.value === 'codex'
+        ? t('keys.useKeyModal.composite.codexNote')
+        : t('keys.useKeyModal.note')
+    case 'typesafe':
+      return t('keys.useKeyModal.typesafe.note')
     default:
       return t('keys.useKeyModal.note')
   }
 })
 
-const showPlatformNote = computed(() => activeClientTab.value !== 'opencode')
+const showPlatformNote = computed(() => !props.embedded && activeClientTab.value !== 'opencode')
+
+function resetCodexModelManifest() {
+  codexModelManifestController?.abort()
+  codexModelManifestController = null
+  codexModelManifestRequestID += 1
+  codexModelManifestState.value = 'idle'
+  codexModelManifestContent.value = ''
+  codexModelManifestModelCount.value = 0
+  codexModelManifestResponseBytes.value = 0
+}
+
+async function loadCodexModelManifest() {
+  if (!showCodexModelCatalog.value || !props.apiKey) return
+
+  codexModelManifestController?.abort()
+  const controller = new AbortController()
+  const requestID = ++codexModelManifestRequestID
+  codexModelManifestController = controller
+  codexModelManifestState.value = 'loading'
+
+  try {
+    const result = await fetchCodexModelsManifest(props.baseUrl, props.apiKey, controller.signal)
+    if (requestID !== codexModelManifestRequestID) return
+    codexModelManifestContent.value = result.content
+    codexModelManifestModelCount.value = result.modelCount
+    codexModelManifestResponseBytes.value = result.responseBytes
+    if (codexModelCatalogOversized.value) codexModelCatalogMode.value = 'file'
+    codexModelManifestState.value = 'ready'
+  } catch (error) {
+    const errorName = error && typeof error === 'object' && 'name' in error
+      ? String((error as { name?: unknown }).name || '')
+      : ''
+    if (requestID !== codexModelManifestRequestID || errorName === 'AbortError') return
+    codexModelManifestState.value = 'error'
+  } finally {
+    if (requestID === codexModelManifestRequestID) {
+      codexModelManifestController = null
+    }
+  }
+}
+
+function downloadCodexModelManifest() {
+  if (!codexModelManifestContent.value) return
+  saveAs(
+    new Blob([codexModelManifestContent.value], { type: 'application/json;charset=utf-8' }),
+    'codex-models.json'
+  )
+}
+
+const codexCatalogModelSlugs = computed(() =>
+  parseCodexCatalogModels(codexModelManifestContent.value).map((model) => model.slug)
+)
+
+function selectCodexCatalogModel(preferredModel: string): string {
+  if (customModel.value) return customModel.value
+  if (codexCatalogModelSlugs.value.includes(preferredModel)) return preferredModel
+  return codexCatalogModelSlugs.value[0] || preferredModel
+}
+
+function codexReasoningEffortTomlLine(modelSlug: string): string {
+  return formatCodexReasoningEffortTomlLine(
+    selectCodexConfigReasoningEffort(findCodexCatalogModel(codexModelManifestContent.value, modelSlug))
+  )
+}
 
 const escapeHtml = (value: string) => value
   .replace(/&/g, '&amp;')
@@ -486,9 +873,10 @@ const comment = (value: string) => wrapToken('text-slate-500', value)
 // Syntax highlighting helpers
 // Generate file configs based on platform and active tab
 const currentFiles = computed((): FileConfig[] => {
-  const baseUrl = props.baseUrl || window.location.origin
+  if (configurationError.value) return []
   const apiKey = props.apiKey
-  const baseRoot = baseUrl.replace(/\/v1\/?$/, '').replace(/\/+$/, '')
+  const baseRoot = normalizedBaseRoot.value
+  if (props.platform === 'typesafe') return [generateSystemOneCurl(baseRoot, apiKey)]
   const ensureV1 = (value: string) => {
     const trimmed = value.replace(/\/+$/, '')
     return trimmed.endsWith('/v1') ? trimmed : `${trimmed}/v1`
@@ -503,6 +891,11 @@ const currentFiles = computed((): FileConfig[] => {
     const trimmed = baseRoot.replace(/\/+$/, '')
     return trimmed.endsWith('/v1beta') ? trimmed : `${trimmed}/v1beta`
   })()
+
+  // 仅允许 Claude Code 的分组必须同时限制配置内容，不能只切换页签名称。
+  if (props.claudeCodeOnly) {
+    return generateAnthropicFiles(props.platform === 'antigravity' ? `${baseRoot}/antigravity` : baseRoot, apiKey)
+  }
 
   if (activeClientTab.value === 'opencode') {
     switch (props.platform) {
@@ -527,19 +920,27 @@ const currentFiles = computed((): FileConfig[] => {
   switch (props.platform) {
     case 'openai':
       if (activeClientTab.value === 'claude') {
-        return generateAnthropicFiles(baseUrl, apiKey)
+        // Anthropic clients append /v1/messages themselves.
+        return generateAnthropicFiles(baseRoot, apiKey)
       }
       if (activeClientTab.value === 'codex-ws') {
-        return generateOpenAIWsFiles(baseUrl, apiKey)
+        return generateOpenAIWsFiles(apiBase, apiKey)
       }
-      return generateOpenAIFiles(baseUrl, apiKey)
+      // Codex appends /responses directly and does not add /v1.
+      return generateOpenAIFiles(apiBase, apiKey)
     case 'gemini':
-      return [generateGeminiCliContent(baseUrl, apiKey)]
-    case 'antigravity':
-      if (activeClientTab.value === 'gemini') {
-        return [generateGeminiCliContent(`${baseUrl}/antigravity`, apiKey)]
+      if (activeClientTab.value === 'codex') {
+        return generateRoutedCodexFiles(apiBase, apiKey, 'gemini')
       }
-      return generateAnthropicFiles(`${baseUrl}/antigravity`, apiKey)
+      return [generateGeminiCliContent(baseRoot, apiKey)]
+    case 'antigravity':
+      if (activeClientTab.value === 'codex') {
+        return generateRoutedCodexFiles(apiBase, apiKey, 'antigravity')
+      }
+      if (activeClientTab.value === 'gemini') {
+        return [generateGeminiCliContent(`${baseRoot}/antigravity`, apiKey)]
+      }
+      return generateAnthropicFiles(`${baseRoot}/antigravity`, apiKey)
     case 'grok':
       if (activeClientTab.value === 'claude') {
         return generateGrokClaudeFiles(baseRoot, apiKey)
@@ -548,10 +949,69 @@ const currentFiles = computed((): FileConfig[] => {
         return generateGrokCodexFiles(apiBase, apiKey)
       }
       return generateGrokFiles(apiBase, apiKey)
+    case 'deepseek':
+      if (activeClientTab.value === 'codex') {
+        return generateRoutedCodexFiles(apiBase, apiKey, 'deepseek')
+      }
+      return generateAnthropicFiles(baseRoot, apiKey)
+    case 'minimax':
+      if (activeClientTab.value === 'codex') {
+        return generateRoutedCodexFiles(apiBase, apiKey, 'minimax')
+      }
+      return generateAnthropicFiles(baseRoot, apiKey)
+    case 'composite':
+      if (activeClientTab.value === 'codex') {
+        return generateRoutedCodexFiles(apiBase, apiKey, 'composite')
+      }
+      return generateAnthropicFiles(baseRoot, apiKey)
     default:
-      return generateAnthropicFiles(baseUrl, apiKey)
+      if (activeClientTab.value === 'codex' && props.platform) {
+        return generateRoutedCodexFiles(apiBase, apiKey, props.platform)
+      }
+      return generateAnthropicFiles(baseRoot, apiKey)
   }
 })
+
+function generateSystemOneCurl(baseUrl: string, apiKey: string): FileConfig {
+  const endpoint = `${baseUrl}/v1/systemone`
+  const body = {
+    model: customModel.value || 'jev-latest',
+    state: 'Text to evaluate',
+    questions: {
+      safety: {
+        type: 'noul',
+        instructions: 'Evaluate whether the text is unsafe'
+      }
+    }
+  }
+  const payload = JSON.stringify(body, null, 2)
+  if (activeTab.value === 'powershell') {
+    return {
+      path: 'PowerShell',
+      content: `$headers = @{ Authorization = ${quoteShellValue(`Bearer ${apiKey}`)} }
+$body = @'
+${payload}
+'@
+Invoke-RestMethod -Method Post -Uri ${quoteShellValue(endpoint)} -Headers $headers -ContentType "application/json" -Body ([System.Text.Encoding]::UTF8.GetBytes($body))`
+    }
+  }
+  if (activeTab.value === 'cmd') {
+    return {
+      path: 'Command Prompt',
+      content: `curl -X POST "${endpoint}" ^
+  -H "Authorization: Bearer ${apiKey}" ^
+  -H "Content-Type: application/json" ^
+  --data "${JSON.stringify(body).replace(/(\\*)"/g, '$1$1\\"')}"`
+    }
+  }
+  return {
+    path: 'Terminal',
+    content: `curl -X POST ${quoteShellValue(endpoint)} \\
+  -H ${quoteShellValue(`Authorization: Bearer ${apiKey}`)} \\
+  -H "Content-Type: application/json" \\
+  --data ${quoteShellValue(payload)}`
+  }
+}
 
 function generateAnthropicFiles(baseUrl: string, apiKey: string): FileConfig[] {
   let path: string
@@ -560,24 +1020,21 @@ function generateAnthropicFiles(baseUrl: string, apiKey: string): FileConfig[] {
   switch (activeTab.value) {
     case 'unix':
       path = 'Terminal'
-      content = `export ANTHROPIC_BASE_URL="${baseUrl}"
-export ANTHROPIC_AUTH_TOKEN="${apiKey}"
-export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-export CLAUDE_CODE_ATTRIBUTION_HEADER=0`
+      content = `${environmentLine('ANTHROPIC_BASE_URL', baseUrl)}
+${environmentLine('ANTHROPIC_AUTH_TOKEN', apiKey)}
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
       break
     case 'cmd':
       path = 'Command Prompt'
-      content = `set ANTHROPIC_BASE_URL=${baseUrl}
-set ANTHROPIC_AUTH_TOKEN=${apiKey}
-set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-set CLAUDE_CODE_ATTRIBUTION_HEADER=0`
+      content = `${environmentLine('ANTHROPIC_BASE_URL', baseUrl)}
+${environmentLine('ANTHROPIC_AUTH_TOKEN', apiKey)}
+set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
       break
     case 'powershell':
       path = 'PowerShell'
-      content = `$env:ANTHROPIC_BASE_URL="${baseUrl}"
-$env:ANTHROPIC_AUTH_TOKEN="${apiKey}"
-$env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-$env:CLAUDE_CODE_ATTRIBUTION_HEADER=0`
+      content = `${environmentLine('ANTHROPIC_BASE_URL', baseUrl)}
+${environmentLine('ANTHROPIC_AUTH_TOKEN', apiKey)}
+$env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
       break
     default:
       path = 'Terminal'
@@ -588,15 +1045,16 @@ $env:CLAUDE_CODE_ATTRIBUTION_HEADER=0`
     ? '~/.claude/settings.json'
     : '%USERPROFILE%\\.claude\\settings.json'
 
-  const vscodeContent = `{
-  "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "env": {
-    "ANTHROPIC_BASE_URL": "${baseUrl}",
-    "ANTHROPIC_AUTH_TOKEN": "${apiKey}",
-    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0"
-  }
-}`
+  if (customModel.value) content += `\n${environmentLine('ANTHROPIC_MODEL', customModel.value)}`
+  const vscodeContent = JSON.stringify({
+    $schema: 'https://json.schemastore.org/claude-code-settings.json',
+    env: {
+      ANTHROPIC_BASE_URL: baseUrl,
+      ANTHROPIC_AUTH_TOKEN: apiKey,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      ...(customModel.value ? { ANTHROPIC_MODEL: customModel.value } : {})
+    }
+  }, null, 2)
 
   return [
     { path, content },
@@ -609,17 +1067,17 @@ $env:CLAUDE_CODE_ATTRIBUTION_HEADER=0`
 }
 
 function generateGrokClaudeFiles(baseUrl: string, apiKey: string): FileConfig[] {
+  const model = customModel.value || 'grok-4.5'
   const environment = {
     ANTHROPIC_BASE_URL: baseUrl,
     ANTHROPIC_AUTH_TOKEN: apiKey,
-    ANTHROPIC_MODEL: 'grok-4.5',
-    ANTHROPIC_DEFAULT_OPUS_MODEL: 'grok-4.5',
-    ANTHROPIC_DEFAULT_SONNET_MODEL: 'grok-4.5',
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: 'grok-4.5',
-    ANTHROPIC_DEFAULT_FABLE_MODEL: 'grok-4.5',
-    CLAUDE_CODE_SUBAGENT_MODEL: 'grok-4.5',
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-    CLAUDE_CODE_ATTRIBUTION_HEADER: '0'
+    ANTHROPIC_MODEL: model,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: model,
+    ANTHROPIC_DEFAULT_SONNET_MODEL: model,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
+    ANTHROPIC_DEFAULT_FABLE_MODEL: model,
+    CLAUDE_CODE_SUBAGENT_MODEL: model,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
   }
   let path: string
   let content: string
@@ -628,19 +1086,19 @@ function generateGrokClaudeFiles(baseUrl: string, apiKey: string): FileConfig[] 
     case 'unix':
       path = 'Terminal'
       content = Object.entries(environment)
-        .map(([name, value]) => `export ${name}="${value}"`)
+        .map(([name, value]) => environmentLine(name, value))
         .join('\n')
       break
     case 'cmd':
       path = 'Command Prompt'
       content = Object.entries(environment)
-        .map(([name, value]) => `set ${name}=${value}`)
+        .map(([name, value]) => environmentLine(name, value))
         .join('\n')
       break
     case 'powershell':
       path = 'PowerShell'
       content = Object.entries(environment)
-        .map(([name, value]) => `$env:${name}="${value}"`)
+        .map(([name, value]) => environmentLine(name, value))
         .join('\n')
       break
     default:
@@ -666,7 +1124,7 @@ function generateGrokClaudeFiles(baseUrl: string, apiKey: string): FileConfig[] 
 }
 
 function generateGeminiCliContent(baseUrl: string, apiKey: string): FileConfig {
-  const model = 'gemini-2.0-flash'
+  const model = customModel.value || 'gemini-2.0-flash'
   const modelComment = t('keys.useKeyModal.gemini.modelComment')
   let path: string
   let content: string
@@ -675,31 +1133,30 @@ function generateGeminiCliContent(baseUrl: string, apiKey: string): FileConfig {
   switch (activeTab.value) {
     case 'unix':
       path = 'Terminal'
-      content = `export GOOGLE_GEMINI_BASE_URL="${baseUrl}"
-export GEMINI_API_KEY="${apiKey}"
-export GEMINI_MODEL="${model}"  # ${modelComment}`
-      highlighted = `${keyword('export')} ${variable('GOOGLE_GEMINI_BASE_URL')}${operator('=')}${string(`"${baseUrl}"`)}
-${keyword('export')} ${variable('GEMINI_API_KEY')}${operator('=')}${string(`"${apiKey}"`)}
-${keyword('export')} ${variable('GEMINI_MODEL')}${operator('=')}${string(`"${model}"`)}  ${comment(`# ${modelComment}`)}`
+      content = `${environmentLine('GOOGLE_GEMINI_BASE_URL', baseUrl)}
+${environmentLine('GEMINI_API_KEY', apiKey)}
+${environmentLine('GEMINI_MODEL', model)}  # ${modelComment}`
+      highlighted = `${keyword('export')} ${variable('GOOGLE_GEMINI_BASE_URL')}${operator('=')}${string(quoteShellValue(baseUrl))}
+${keyword('export')} ${variable('GEMINI_API_KEY')}${operator('=')}${string(quoteShellValue(apiKey))}
+${keyword('export')} ${variable('GEMINI_MODEL')}${operator('=')}${string(quoteShellValue(model))}  ${comment(`# ${modelComment}`)}`
       break
     case 'cmd':
       path = 'Command Prompt'
-      content = `set GOOGLE_GEMINI_BASE_URL=${baseUrl}
-set GEMINI_API_KEY=${apiKey}
-set GEMINI_MODEL=${model}`
-      highlighted = `${keyword('set')} ${variable('GOOGLE_GEMINI_BASE_URL')}${operator('=')}${string(baseUrl)}
-${keyword('set')} ${variable('GEMINI_API_KEY')}${operator('=')}${string(apiKey)}
-${keyword('set')} ${variable('GEMINI_MODEL')}${operator('=')}${string(model)}
-${comment(`REM ${modelComment}`)}`
+      content = `${environmentLine('GOOGLE_GEMINI_BASE_URL', baseUrl)}
+${environmentLine('GEMINI_API_KEY', apiKey)}
+${environmentLine('GEMINI_MODEL', model)}`
+      highlighted = `${string(environmentLine('GOOGLE_GEMINI_BASE_URL', baseUrl))}
+${string(environmentLine('GEMINI_API_KEY', apiKey))}
+${string(environmentLine('GEMINI_MODEL', model))}`
       break
     case 'powershell':
       path = 'PowerShell'
-      content = `$env:GOOGLE_GEMINI_BASE_URL="${baseUrl}"
-$env:GEMINI_API_KEY="${apiKey}"
-$env:GEMINI_MODEL="${model}"  # ${modelComment}`
-      highlighted = `${keyword('$env:')}${variable('GOOGLE_GEMINI_BASE_URL')}${operator('=')}${string(`"${baseUrl}"`)}
-${keyword('$env:')}${variable('GEMINI_API_KEY')}${operator('=')}${string(`"${apiKey}"`)}
-${keyword('$env:')}${variable('GEMINI_MODEL')}${operator('=')}${string(`"${model}"`)}  ${comment(`# ${modelComment}`)}`
+      content = `${environmentLine('GOOGLE_GEMINI_BASE_URL', baseUrl)}
+${environmentLine('GEMINI_API_KEY', apiKey)}
+${environmentLine('GEMINI_MODEL', model)}  # ${modelComment}`
+      highlighted = `${keyword('$env:')}${variable('GOOGLE_GEMINI_BASE_URL')}${operator('=')}${string(quoteShellValue(baseUrl))}
+${keyword('$env:')}${variable('GEMINI_API_KEY')}${operator('=')}${string(quoteShellValue(apiKey))}
+${keyword('$env:')}${variable('GEMINI_MODEL')}${operator('=')}${string(quoteShellValue(model))}  ${comment(`# ${modelComment}`)}`
       break
     default:
       path = 'Terminal'
@@ -714,49 +1171,59 @@ function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const isWindows = activeTab.value === 'windows'
   const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
 
+  const model = selectCodexCatalogModel('gpt-6.1-sol')
+  const reasoningEffortLine = codexReasoningEffortTomlLine(model)
+
   // config.toml content
   const configContent = `model_provider = "OpenAI"
-model = "gpt-5.5"
-review_model = "gpt-5.5"
-model_reasoning_effort = "xhigh"
-disable_response_storage = true
-network_access = "enabled"
+model = "${escapeTomlBasicString(model)}"
+review_model = "${escapeTomlBasicString(model)}"
+web_search = "live"
+${reasoningEffortLine}disable_response_storage = true
+${codexLocalCatalogToml.value}network_access = "enabled"
 windows_wsl_setup_acknowledged = true
 
 [model_providers.OpenAI]
 name = "OpenAI"
 base_url = "${baseUrl}"
-wire_api = "responses"
-${generateCodexProviderAuthConfig()}
+${codexModelCatalogMode.value === 'remote' ? `model_catalog_url = "${escapeTomlBasicString(buildCodexModelCatalogUrl(baseUrl))}"\n` : ''}wire_api = "responses"
+${generateCodexProviderAuthConfig(apiKey)}
 
 [features]
-goals = true`
+${codexModelCatalogMode.value === 'remote' ? 'api_key_model_discovery = true\n' : ''}${codexAuthMode.value === 'api-key' ? 'image_generation = true\n' : ''}goals = true`
 
-  // auth.json content
-  const authContent = `{
-  "OPENAI_API_KEY": "${apiKey}"
-}`
-
-  return [
-    {
-      path: `${configDir}/config.toml`,
-      content: configContent,
-      hint: t('keys.useKeyModal.openai.configTomlHint')
-    },
-    {
-      path: `${configDir}/auth.json`,
-      content: authContent
-    }
-  ]
+  return buildOpenAICodexFileConfigs(configDir, configContent, apiKey)
 }
 
-function generateCodexProviderAuthConfig(): string {
+function generateCodexProviderAuthConfig(apiKey: string): string {
   if (codexAuthMode.value === 'api-key') {
-    return `requires_openai_auth = false
-http_headers = { "x-openai-actor-authorization" = "local-image-extension" }`
+    return buildCodexApiKeyAuthConfig(apiKey)
   }
 
   return 'requires_openai_auth = true'
+}
+
+function buildOpenAICodexFileConfigs(
+  configDir: string,
+  configContent: string,
+  apiKey: string
+): FileConfig[] {
+  const files: FileConfig[] = [
+    {
+      path: joinConfigPath(configDir, 'config.toml', activeTab.value === 'windows'),
+      content: configContent,
+      hint: t('keys.useKeyModal.openai.configTomlHint')
+    }
+  ]
+
+  if (codexAuthMode.value === 'legacy') {
+    files.push({
+      path: joinConfigPath(configDir, 'auth.json', activeTab.value === 'windows'),
+      content: JSON.stringify({ OPENAI_API_KEY: apiKey }, null, 2)
+    })
+  }
+
+  return files
 }
 
 function joinConfigPath(dir: string, file: string, windows: boolean): string {
@@ -764,7 +1231,21 @@ function joinConfigPath(dir: string, file: string, windows: boolean): string {
   return `${dir}\\${file}`
 }
 
+function escapeTomlBasicString(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
+
 function generateGrokFiles(baseUrl: string, apiKey: string): FileConfig[] {
+  const model = customModel.value || 'grok-4.5'
+  const builtInModels = ['grok-4.5', 'grok-build-0.1', 'grok-4.20-multi-agent-0309', 'grok-4.3']
+  // 自定义模型只声明路由必需项，不猜测上下文长度或额外能力。
+  const selectedModelDefinition = builtInModels.includes(model) ? '' : `
+[model."${escapeTomlBasicString(model)}"]
+model = "${escapeTomlBasicString(model)}"
+name = "${escapeTomlBasicString(model)}"
+env_key = "XAI_API_KEY"
+api_backend = "responses"
+`
   // Prefer unix/cmd/powershell when shell tabs are shown; fall back to windows tab.
   const shell = activeTab.value
   const isWindowsPath = shell === 'windows' || shell === 'cmd' || shell === 'powershell'
@@ -775,19 +1256,19 @@ function generateGrokFiles(baseUrl: string, apiKey: string): FileConfig[] {
   switch (shell) {
     case 'cmd':
       envPath = 'Command Prompt'
-      envContent = `set GROK_MODELS_BASE_URL=${baseUrl}
-set XAI_API_KEY=${apiKey}`
+      envContent = `${environmentLine('GROK_MODELS_BASE_URL', baseUrl)}
+${environmentLine('XAI_API_KEY', apiKey)}`
       break
     case 'powershell':
     case 'windows':
       envPath = 'PowerShell'
-      envContent = `$env:GROK_MODELS_BASE_URL="${baseUrl}"
-$env:XAI_API_KEY="${apiKey}"`
+      envContent = `${environmentLine('GROK_MODELS_BASE_URL', baseUrl)}
+${environmentLine('XAI_API_KEY', apiKey)}`
       break
     default:
       envPath = 'Terminal'
-      envContent = `export GROK_MODELS_BASE_URL="${baseUrl}"
-export XAI_API_KEY="${apiKey}"`
+      envContent = `${environmentLine('GROK_MODELS_BASE_URL', baseUrl)}
+${environmentLine('XAI_API_KEY', apiKey)}`
   }
 
   // Shape follows Grok Build user guide (~/.grok/docs + custom-models) and production-ready Sub2API setups.
@@ -870,9 +1351,10 @@ supports_backend_search = true
 # context_window = 1000000
 # supports_backend_search = true
 
+${selectedModelDefinition}
 [models]
 # xAI recommends grok-build* for coding/agent sessions; use grok-4.5 for general chat.
-default = "grok-4.5"
+default = "${escapeTomlBasicString(model)}"
 web_search = "grok-4.5"                     # client-side web_search tool model (must exist as [model.*])
 image_description = "grok-4.5"              # vision/describe-image helper model
 # Optional environment-wide sampling defaults (per-model values win):
@@ -912,22 +1394,23 @@ function generateGrokCodexFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const shell = activeTab.value
   const isWindowsPath = shell === 'windows' || shell === 'cmd' || shell === 'powershell'
   const configDir = isWindowsPath ? '%userprofile%\\.codex' : '~/.codex'
+  const model = selectCodexCatalogModel('grok-4.5')
 
   let envPath: string
   let envContent: string
   switch (shell) {
     case 'cmd':
       envPath = 'Command Prompt'
-      envContent = `set SUB2API_API_KEY=${apiKey}`
+      envContent = environmentLine('SUB2API_API_KEY', apiKey)
       break
     case 'powershell':
     case 'windows':
       envPath = 'PowerShell'
-      envContent = `$env:SUB2API_API_KEY="${apiKey}"`
+      envContent = environmentLine('SUB2API_API_KEY', apiKey)
       break
     default:
       envPath = 'Terminal'
-      envContent = `export SUB2API_API_KEY="${apiKey}"`
+      envContent = environmentLine('SUB2API_API_KEY', apiKey)
   }
 
   const configContent = `# Codex CLI → Sub2API Grok group
@@ -937,9 +1420,9 @@ function generateGrokCodexFiles(baseUrl: string, apiKey: string): FileConfig[] {
 # Switch model: grok-4.5 | grok-4.3 | grok-build-0.1 | grok-4.20-multi-agent-0309 (text / web_search)
 
 model_provider = "sub2api"
-model = "grok-4.5"
-# Optional:
-# review_model = "grok-4.5"
+model = "${escapeTomlBasicString(model)}"
+${codexLocalCatalogToml.value}# Optional:
+# review_model = "${escapeTomlBasicString(model)}"
 # model_reasoning_effort = "medium"
 # model_context_window = 500000
 # disable_response_storage = true
@@ -949,7 +1432,7 @@ model = "grok-4.5"
 [model_providers.sub2api]
 name = "Sub2API Grok"
 base_url = "${baseUrl}"
-# Prefer env_key (variable NAME). Do not combine with experimental_bearer_token.
+${codexModelCatalogMode.value === 'remote' ? `model_catalog_url = "${escapeTomlBasicString(buildCodexModelCatalogUrl(baseUrl))}"\n` : ''}# Prefer env_key (variable NAME). Do not combine with experimental_bearer_token.
 env_key = "SUB2API_API_KEY"
 # Fallback only if you cannot set env (discouraged — keeps secret on disk):
 # experimental_bearer_token = "${apiKey}"
@@ -959,8 +1442,7 @@ requires_openai_auth = false
 # Grok/Sub2API path is HTTP/SSE; disable WS (Codex may otherwise try WebSocket first)
 supports_websockets = false
 
-# Optional:
-# [features]
+${codexModelCatalogMode.value === 'remote' ? '[features]\napi_key_model_discovery = true\n\n# Optional:' : '# Optional:\n# [features]'}
 # goals = true`
 
   return [
@@ -973,46 +1455,102 @@ supports_websockets = false
   ]
 }
 
+function generateRoutedCodexFiles(
+  baseUrl: string,
+  apiKey: string,
+  platform: GroupPlatform
+): FileConfig[] {
+  const isWindows = activeTab.value === 'windows'
+  const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
+  const preferredModels: Partial<Record<GroupPlatform, string>> = {
+    openai: 'gpt-6.1-sol',
+    anthropic: 'claude-sonnet-4-6',
+    gemini: 'gemini-2.5-pro',
+    antigravity: 'claude-sonnet-4-6',
+    grok: 'grok-4.5',
+    kimi: 'kimi-k2.5',
+    zhipu: 'glm-4.7',
+    deepseek: 'deepseek-v4-pro',
+    minimax: 'MiniMax-M3',
+    opencode_go: 'glm-5.3',
+    composite: 'gpt-6.1-sol'
+  }
+  const preferredModel = preferredModels[platform] || ''
+  const model = selectCodexCatalogModel(preferredModel)
+  const labels: Record<GroupPlatform, string> = {
+    anthropic: 'Anthropic',
+    openai: 'OpenAI',
+    gemini: 'Gemini',
+    antigravity: 'Antigravity',
+    grok: 'Grok',
+    kimi: 'Kimi',
+    zhipu: 'Zhipu',
+    deepseek: 'DeepSeek',
+    minimax: 'MiniMax',
+    opencode_go: 'OpenCode',
+    typesafe: 'TypeSafe / Jev',
+    command_code: 'Command Code',
+    cline: 'Cline',
+    composite: 'Composite'
+  }
+  const label = labels[platform]
+  const envContent = environmentLine('SUB2API_API_KEY', apiKey)
+
+  const configContent = `# Codex CLI -> Sub2API ${label} group
+model_provider = "sub2api"
+model = "${escapeTomlBasicString(model)}"
+review_model = "${escapeTomlBasicString(model)}"
+disable_response_storage = true
+${codexLocalCatalogToml.value}
+[model_providers.sub2api]
+name = "Sub2API ${label}"
+base_url = "${baseUrl}"
+${codexModelCatalogMode.value === 'remote' ? `model_catalog_url = "${escapeTomlBasicString(buildCodexModelCatalogUrl(baseUrl))}"\n` : ''}env_key = "SUB2API_API_KEY"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false${codexModelCatalogMode.value === 'remote' ? '\n\n[features]\napi_key_model_discovery = true' : ''}`
+
+  return [
+    { path: isWindows ? 'PowerShell' : 'Terminal', content: envContent },
+    {
+      path: joinConfigPath(configDir, 'config.toml', isWindows),
+      content: configContent,
+      hint: t(
+        platform === 'deepseek' || platform === 'minimax' || platform === 'composite'
+          ? `keys.useKeyModal.${platform}.codexConfigTomlHint`
+          : 'keys.useKeyModal.routedCodex.configTomlHint'
+      )
+    }
+  ]
+}
+
 function generateOpenAIWsFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const isWindows = activeTab.value === 'windows'
   const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
+  const model = selectCodexCatalogModel('gpt-6.1-sol')
+  const reasoningEffortLine = codexReasoningEffortTomlLine(model)
 
   // config.toml content with WebSocket v2
   const configContent = `model_provider = "OpenAI"
-model = "gpt-5.5"
-review_model = "gpt-5.5"
-model_reasoning_effort = "xhigh"
-disable_response_storage = true
-network_access = "enabled"
+model = "${escapeTomlBasicString(model)}"
+review_model = "${escapeTomlBasicString(model)}"
+web_search = "live"
+${reasoningEffortLine}disable_response_storage = true
+${codexLocalCatalogToml.value}network_access = "enabled"
 windows_wsl_setup_acknowledged = true
 
 [model_providers.OpenAI]
 name = "OpenAI"
 base_url = "${baseUrl}"
-wire_api = "responses"
+${codexModelCatalogMode.value === 'remote' ? `model_catalog_url = "${escapeTomlBasicString(buildCodexModelCatalogUrl(baseUrl))}"\n` : ''}wire_api = "responses"
 supports_websockets = true
-${generateCodexProviderAuthConfig()}
+${generateCodexProviderAuthConfig(apiKey)}
 
 [features]
-responses_websockets_v2 = true
+${codexModelCatalogMode.value === 'remote' ? 'api_key_model_discovery = true\n' : ''}${codexAuthMode.value === 'api-key' ? 'image_generation = true\n' : ''}responses_websockets_v2 = true
 goals = true`
 
-  // auth.json content
-  const authContent = `{
-  "OPENAI_API_KEY": "${apiKey}"
-}`
-
-  return [
-    {
-      path: `${configDir}/config.toml`,
-      content: configContent,
-      hint: t('keys.useKeyModal.openai.configTomlHint')
-    },
-    {
-      path: `${configDir}/auth.json`,
-      content: authContent
-    }
-  ]
+  return buildOpenAICodexFileConfigs(configDir, configContent, apiKey)
 }
 
 function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: string, pathLabel?: string): FileConfig {
@@ -1024,7 +1562,46 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
       }
     }
   }
+  const solAstraOptions = {
+    limit: { context: 1050000, output: 128000 },
+    options: { store: false },
+    variants: { low: {}, medium: {}, high: {}, xhigh: {}, max: {} }
+  }
   const openaiModels = {
+    'gpt-6': {
+      name: 'GPT-6 (Astra)',
+      limit: {
+        context: 1050000,
+        output: 128000
+      },
+      options: {
+        store: false
+      },
+      variants: {
+        low: {},
+        medium: {},
+        high: {},
+        xhigh: {},
+        max: {}
+      }
+    },
+    'gpt-6-astra': {
+      name: 'GPT-6 Astra',
+      limit: {
+        context: 1050000,
+        output: 128000
+      },
+      options: {
+        store: false
+      },
+      variants: {
+        low: {},
+        medium: {},
+        high: {},
+        xhigh: {},
+        max: {}
+      }
+    },
     'gpt-5.2': {
       name: 'GPT-5.2',
       limit: {
@@ -1051,6 +1628,33 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
         store: false
       },
       variants: {
+        low: {},
+        medium: {},
+        high: {},
+        xhigh: {},
+        max: {}
+      }
+    },
+    'gpt-6.1-terra': {
+      name: 'GPT-6.1 Terra',
+      limit: { context: 1050000, output: 128000 },
+      options: { store: false },
+      variants: { none: {}, low: {}, medium: {}, high: {}, xhigh: {}, max: {} }
+    },
+    'gpt-6.2-sol': { name: 'GPT-6.2 Sol', ...solAstraOptions },
+    'gpt-6.2-astra': { name: 'GPT-6.2 Astra', ...solAstraOptions },
+    'gpt-6.1-sol': { name: 'GPT-6.1 Sol', ...solAstraOptions },
+    'gpt-6-sol': {
+      name: 'GPT-6 Sol',
+      limit: {
+        context: 1050000,
+        output: 128000
+      },
+      options: {
+        store: false
+      },
+      variants: {
+        none: {},
         low: {},
         medium: {},
         high: {},
@@ -1085,6 +1689,24 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
         store: false
       },
       variants: {
+        low: {},
+        medium: {},
+        high: {},
+        xhigh: {},
+        max: {}
+      }
+    },
+    'gpt-6-luna': {
+      name: 'GPT-6 Luna',
+      limit: {
+        context: 1050000,
+        output: 128000
+      },
+      options: {
+        store: false
+      },
+      variants: {
+        none: {},
         low: {},
         medium: {},
         high: {},
@@ -1426,6 +2048,22 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
     }
   }
   const claudeModels = {
+    'claude-fable-5-1': {
+      name: 'Claude Fable 5.1',
+      limit: {
+        context: 1048576,
+        output: 128000
+      },
+      modalities: {
+        input: ['text', 'image', 'pdf'],
+        output: ['text']
+      },
+      options: {
+        thinking: {
+          type: 'adaptive'
+        }
+      }
+    },
     'claude-fable-5': {
       name: 'Claude Fable 5',
       limit: {
@@ -1507,6 +2145,61 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
     provider[platform].models = geminiModels
   } else if (platform === 'anthropic') {
     provider[platform].npm = '@ai-sdk/anthropic'
+    // Mythos requires an eligible Anthropic account; configuration does not grant access.
+    provider[platform].models = {
+      'claude-fable-5-2': {
+        name: 'Claude Fable 5.2',
+        limit: { context: 1000000, output: 128000 },
+        modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+        options: { thinking: { type: 'adaptive' }, effort: 'high' },
+        variants: {
+          low: { effort: 'low' },
+          medium: { effort: 'medium' },
+          high: { effort: 'high' },
+          xhigh: { effort: 'xhigh' },
+          max: { effort: 'max' }
+        }
+      },
+      'claude-mythos-5-2': {
+        name: 'Claude Mythos 5.2',
+        limit: { context: 1000000, output: 128000 },
+        modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+        options: { thinking: { type: 'adaptive' }, effort: 'high' },
+        variants: {
+          low: { effort: 'low' },
+          medium: { effort: 'medium' },
+          high: { effort: 'high' },
+          xhigh: { effort: 'xhigh' },
+          max: { effort: 'max' }
+        }
+      },
+      'claude-opus-5-5': {
+        name: 'Claude Opus 5.5',
+        limit: { context: 1000000, output: 128000 },
+        modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+        options: { thinking: { type: 'adaptive' }, effort: 'medium' },
+        variants: {
+          low: { effort: 'low' },
+          medium: { effort: 'medium' },
+          high: { effort: 'high' },
+          xhigh: { effort: 'xhigh' },
+          max: { effort: 'max' }
+        }
+      },
+      'claude-sonnet-5-5': {
+        name: 'Claude Sonnet 5.5',
+        limit: { context: 1000000, output: 128000 },
+        modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+        options: { thinking: { type: 'adaptive' }, effort: 'high' },
+        variants: {
+          low: { effort: 'low' },
+          medium: { effort: 'medium' },
+          high: { effort: 'high' },
+          xhigh: { effort: 'xhigh' },
+          max: { effort: 'max' }
+        }
+      }
+    }
   } else if (platform === 'antigravity-claude') {
     provider[platform].npm = '@ai-sdk/anthropic'
     provider[platform].name = 'Antigravity (Claude)'
@@ -1540,9 +2233,17 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
         }
       : undefined
 
+  if (customModel.value && !Object.prototype.hasOwnProperty.call(provider[platform].models, customModel.value)) {
+    provider[platform].models = {
+      ...provider[platform].models,
+      [customModel.value]: { name: customModel.value }
+    }
+  }
+
   const content = JSON.stringify(
     {
       provider,
+      ...(customModel.value ? { model: `${platform}/${customModel.value}` } : {}),
       ...(agent ? { agent } : {}),
       $schema: 'https://opencode.ai/config.json'
     },
@@ -1557,7 +2258,33 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
   }
 }
 
+function previewContent(content: string): string {
+  if (!props.maskSecrets || !props.apiKey) return content
+  // JSON/TOML 或 Shell 可能转义了密钥，先遮住这些形式，再处理原文。
+  const representations = [
+    props.apiKey,
+    JSON.stringify(props.apiKey).slice(1, -1),
+    escapeTomlBasicString(props.apiKey),
+    quoteShellValue(props.apiKey, 'unix').slice(1, -1),
+    quoteShellValue(props.apiKey, 'powershell').slice(1, -1)
+  ].sort((a, b) => b.length - a.length)
+  return representations.reduce((preview, secret) => preview.split(secret).join('<API_KEY>'), content)
+}
+
+function downloadableFileName(path: string): string | null {
+  const withoutLabel = path.replace(/\s+\([^)]*\)$/, '')
+  const basename = withoutLabel.split(/[\\/]/).pop() || ''
+  return /^[a-zA-Z0-9][a-zA-Z0-9._-]*\.(json|toml)$/i.test(basename) ? basename : null
+}
+
+function downloadConfigFile(file: FileConfig) {
+  const filename = downloadableFileName(file.path)
+  if (!filename || configurationError.value) return
+  saveAs(new Blob([file.content], { type: 'text/plain;charset=utf-8' }), filename)
+}
+
 const copyContent = async (content: string, index: number) => {
+  if (index >= 0 && configurationError.value) return
   const success = await clipboardCopy(content, t('keys.copied'))
   if (success) {
     copiedIndex.value = index

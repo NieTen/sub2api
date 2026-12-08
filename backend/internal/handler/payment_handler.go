@@ -78,7 +78,7 @@ func (h *PaymentHandler) GetPlans(c *gin.Context) {
 		gi := groupInfo[p.GroupID]
 		result = append(result, planWithPlatform{
 			ID: int64(p.ID), GroupID: p.GroupID,
-			GroupPlatform: gi.Platform, GroupName: gi.Name,
+			GroupPlatform: gi.Platform, GroupName: gi.I18n.LocalizeName(c.GetHeader("Accept-Language"), gi.Name),
 			RateMultiplier: gi.RateMultiplier, PeakRateEnabled: gi.PeakRateEnabled,
 			PeakStart: gi.PeakStart, PeakEnd: gi.PeakEnd, PeakRateMultiplier: gi.PeakRateMultiplier,
 			Name: p.Name, Description: p.Description, Price: p.Price, OriginalPrice: p.OriginalPrice,
@@ -126,7 +126,7 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		gi := groupInfo[p.GroupID]
 		planList = append(planList, checkoutPlan{
 			ID: int64(p.ID), GroupID: p.GroupID,
-			GroupPlatform: gi.Platform, GroupName: gi.Name,
+			GroupPlatform: gi.Platform, GroupName: gi.I18n.LocalizeName(c.GetHeader("Accept-Language"), gi.Name),
 			RateMultiplier:  gi.RateMultiplier,
 			PeakRateEnabled: gi.PeakRateEnabled, PeakStart: gi.PeakStart,
 			PeakEnd: gi.PeakEnd, PeakRateMultiplier: gi.PeakRateMultiplier,
@@ -149,6 +149,9 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		BalanceRechargeMultiplier:     cfg.BalanceRechargeMultiplier,
 		SubscriptionUSDToCNYRate:      cfg.SubscriptionUSDToCNYRate,
 		RechargeFeeRate:               cfg.RechargeFeeRate,
+		RechargeBonusTiers:            cfg.RechargeBonusTiers,
+		RechargeBonusMode:             cfg.RechargeBonusMode,
+		RechargeBonusNotice:           cfg.RechargeBonusNotice,
 		HelpText:                      cfg.HelpText,
 		HelpImageURL:                  cfg.HelpImageURL,
 		StripePublishableKey:          cfg.StripePublishableKey,
@@ -166,6 +169,9 @@ type checkoutInfoResponse struct {
 	BalanceRechargeMultiplier     float64                         `json:"balance_recharge_multiplier"`
 	SubscriptionUSDToCNYRate      float64                         `json:"subscription_usd_to_cny_rate"`
 	RechargeFeeRate               float64                         `json:"recharge_fee_rate"`
+	RechargeBonusTiers            []service.RechargeBonusTier     `json:"recharge_bonus_tiers"`
+	RechargeBonusMode             string                          `json:"recharge_bonus_mode"`
+	RechargeBonusNotice           string                          `json:"recharge_bonus_notice"`
 	HelpText                      string                          `json:"help_text"`
 	HelpImageURL                  string                          `json:"help_image_url"`
 	StripePublishableKey          string                          `json:"stripe_publishable_key"`
@@ -477,11 +483,15 @@ func (h *PaymentHandler) VerifyOrder(c *gin.Context) {
 // proves possession of the checkout session, so the result keeps the legacy
 // frontend contract needed by payment result pages.
 type PublicOrderResult struct {
+	USDTExchange *service.PaymentOrderExchangeDetails `json:"usdt_exchange,omitempty"`
+	service.PaymentTransferDetails
+	RefundSupported     *bool      `json:"refund_supported,omitempty"`
 	ID                  int64      `json:"id"`
 	OutTradeNo          string     `json:"out_trade_no"`
 	Amount              float64    `json:"amount"`
 	PayAmount           float64    `json:"pay_amount"`
 	FeeRate             float64    `json:"fee_rate"`
+	BonusAmount         float64    `json:"bonus_amount"`
 	Currency            string     `json:"currency"`
 	PaymentType         string     `json:"payment_type"`
 	OrderType           string     `json:"order_type"`
@@ -512,25 +522,29 @@ type PublicOrderVerifyResult struct {
 
 func buildPublicOrderResult(order *dbent.PaymentOrder) PublicOrderResult {
 	return PublicOrderResult{
-		ID:                  order.ID,
-		OutTradeNo:          order.OutTradeNo,
-		Amount:              order.Amount,
-		PayAmount:           order.PayAmount,
-		FeeRate:             order.FeeRate,
-		Currency:            service.PaymentOrderCurrency(order),
-		PaymentType:         order.PaymentType,
-		OrderType:           order.OrderType,
-		Status:              order.Status,
-		CreatedAt:           order.CreatedAt,
-		ExpiresAt:           order.ExpiresAt,
-		PaidAt:              order.PaidAt,
-		CompletedAt:         order.CompletedAt,
-		RefundAmount:        order.RefundAmount,
-		RefundReason:        order.RefundReason,
-		RefundRequestedAt:   order.RefundRequestedAt,
-		RefundRequestedBy:   order.RefundRequestedBy,
-		RefundRequestReason: order.RefundRequestReason,
-		PlanID:              order.PlanID,
+		USDTExchange:           service.PaymentOrderUSDTExchange(order),
+		PaymentTransferDetails: service.PaymentOrderTransferDetails(order),
+		RefundSupported:        service.PaymentOrderRefundSupported(order),
+		ID:                     order.ID,
+		OutTradeNo:             order.OutTradeNo,
+		Amount:                 order.Amount,
+		PayAmount:              order.PayAmount,
+		FeeRate:                order.FeeRate,
+		BonusAmount:            order.BonusAmount,
+		Currency:               service.PaymentOrderCurrency(order),
+		PaymentType:            order.PaymentType,
+		OrderType:              order.OrderType,
+		Status:                 order.Status,
+		CreatedAt:              order.CreatedAt,
+		ExpiresAt:              order.ExpiresAt,
+		PaidAt:                 order.PaidAt,
+		CompletedAt:            order.CompletedAt,
+		RefundAmount:           order.RefundAmount,
+		RefundReason:           order.RefundReason,
+		RefundRequestedAt:      order.RefundRequestedAt,
+		RefundRequestedBy:      order.RefundRequestedBy,
+		RefundRequestReason:    order.RefundRequestReason,
+		PlanID:                 order.PlanID,
 	}
 }
 
@@ -620,11 +634,15 @@ func isMobile(c *gin.Context) bool {
 }
 
 type PaymentOrderResult struct {
+	USDTExchange *service.PaymentOrderExchangeDetails `json:"usdt_exchange,omitempty"`
+	service.PaymentTransferDetails
+	RefundSupported     *bool      `json:"refund_supported,omitempty"`
 	ID                  int64      `json:"id"`
 	UserID              int64      `json:"user_id"`
 	Amount              float64    `json:"amount"`
 	PayAmount           float64    `json:"pay_amount"`
 	FeeRate             float64    `json:"fee_rate"`
+	BonusAmount         float64    `json:"bonus_amount"`
 	Currency            string     `json:"currency"`
 	PaymentType         string     `json:"payment_type"`
 	OutTradeNo          string     `json:"out_trade_no"`
@@ -658,27 +676,31 @@ func sanitizePaymentOrderForResponse(order *dbent.PaymentOrder) *PaymentOrderRes
 		return nil
 	}
 	return &PaymentOrderResult{
-		ID:                  order.ID,
-		UserID:              order.UserID,
-		Amount:              order.Amount,
-		PayAmount:           order.PayAmount,
-		FeeRate:             order.FeeRate,
-		Currency:            service.PaymentOrderCurrency(order),
-		PaymentType:         order.PaymentType,
-		OutTradeNo:          order.OutTradeNo,
-		Status:              order.Status,
-		OrderType:           order.OrderType,
-		CreatedAt:           order.CreatedAt,
-		ExpiresAt:           order.ExpiresAt,
-		PaidAt:              order.PaidAt,
-		CompletedAt:         order.CompletedAt,
-		RefundAmount:        order.RefundAmount,
-		RefundReason:        order.RefundReason,
-		RefundRequestedAt:   order.RefundRequestedAt,
-		RefundRequestedBy:   order.RefundRequestedBy,
-		RefundRequestReason: order.RefundRequestReason,
-		PlanID:              order.PlanID,
-		ProviderInstanceID:  order.ProviderInstanceID,
+		USDTExchange:           service.PaymentOrderUSDTExchange(order),
+		PaymentTransferDetails: service.PaymentOrderTransferDetails(order),
+		RefundSupported:        service.PaymentOrderRefundSupported(order),
+		ID:                     order.ID,
+		UserID:                 order.UserID,
+		Amount:                 order.Amount,
+		PayAmount:              order.PayAmount,
+		FeeRate:                order.FeeRate,
+		BonusAmount:            order.BonusAmount,
+		Currency:               service.PaymentOrderCurrency(order),
+		PaymentType:            order.PaymentType,
+		OutTradeNo:             order.OutTradeNo,
+		Status:                 order.Status,
+		OrderType:              order.OrderType,
+		CreatedAt:              order.CreatedAt,
+		ExpiresAt:              order.ExpiresAt,
+		PaidAt:                 order.PaidAt,
+		CompletedAt:            order.CompletedAt,
+		RefundAmount:           order.RefundAmount,
+		RefundReason:           order.RefundReason,
+		RefundRequestedAt:      order.RefundRequestedAt,
+		RefundRequestedBy:      order.RefundRequestedBy,
+		RefundRequestReason:    order.RefundRequestReason,
+		PlanID:                 order.PlanID,
+		ProviderInstanceID:     order.ProviderInstanceID,
 	}
 }
 

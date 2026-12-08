@@ -12,14 +12,19 @@ export const useAnnouncementStore = defineStore('announcements', () => {
   const lastFetchTime = ref(0)
   const popupQueue = ref<UserAnnouncement[]>([])
   const currentPopup = ref<UserAnnouncement | null>(null)
+  const popupTransitioning = ref(false)
+  let popupTimer: ReturnType<typeof setTimeout> | undefined
 
   // Session-scoped dedup set — not reactive, used as plain lookup only
   let shownPopupIds = new Set<number>()
+  let fetchGeneration = 0
 
   // Getters
   const unreadCount = computed(() =>
     announcements.value.filter((a) => !a.read_at).length
   )
+  // 包括加载、队列间隔和关闭动画，供其他全局弹窗等待公告结束。
+  const popupBlocking = computed(() => loading.value || !!currentPopup.value || popupQueue.value.length > 0 || popupTransitioning.value)
 
   // Actions
   async function fetchAnnouncements(force = false) {
@@ -30,18 +35,21 @@ export const useAnnouncementStore = defineStore('announcements', () => {
 
     // Set immediately to prevent concurrent duplicate requests
     lastFetchTime.value = now
+    const generation = ++fetchGeneration
 
     try {
       loading.value = true
       const all = await announcementsAPI.list(false)
+      if (generation !== fetchGeneration) return
       announcements.value = all.slice(0, 20)
       enqueueNewPopups()
     } catch (err: any) {
+      if (generation !== fetchGeneration) return
       // Revert throttle timestamp on failure so retry is allowed
       lastFetchTime.value = 0
       console.error('Failed to fetch announcements:', err)
     } finally {
-      loading.value = false
+      if (generation === fetchGeneration) loading.value = false
     }
   }
 
@@ -57,7 +65,7 @@ export const useAnnouncementStore = defineStore('announcements', () => {
       }
     }
 
-    if (!currentPopup.value) {
+    if (!currentPopup.value && !popupTransitioning.value) {
       showNextPopup()
     }
   }
@@ -74,15 +82,18 @@ export const useAnnouncementStore = defineStore('announcements', () => {
   async function dismissPopup() {
     if (!currentPopup.value) return
     const id = currentPopup.value.id
+    popupTransitioning.value = true
     currentPopup.value = null
 
     // Mark as read (fire-and-forget, UI already updated)
     markAsRead(id)
 
-    // Show next popup after a short delay
-    if (popupQueue.value.length > 0) {
-      setTimeout(() => showNextPopup(), 300)
-    }
+    // 最后一条公告也等待关闭动画，避免其他弹窗提前覆盖。
+    popupTimer = setTimeout(() => {
+      popupTransitioning.value = false
+      showNextPopup()
+      popupTimer = undefined
+    }, 300)
   }
 
   async function markAsRead(id: number) {
@@ -92,8 +103,10 @@ export const useAnnouncementStore = defineStore('announcements', () => {
       if (ann) {
         ann.read_at = new Date().toISOString()
       }
+      return true
     } catch (err: any) {
       console.error('Failed to mark announcement as read:', err)
+      return false
     }
   }
 
@@ -103,12 +116,12 @@ export const useAnnouncementStore = defineStore('announcements', () => {
 
     try {
       loading.value = true
-      await Promise.all(unread.map((a) => announcementsAPI.markRead(a.id)))
-      announcements.value.forEach((a) => {
-        if (!a.read_at) {
-          a.read_at = new Date().toISOString()
-        }
-      })
+      const results = await Promise.allSettled(unread.map(async (a) => {
+        await announcementsAPI.markRead(a.id)
+        a.read_at = new Date().toISOString()
+      }))
+      const failure = results.find((result) => result.status === 'rejected')
+      if (failure) throw failure.reason
     } catch (err: any) {
       console.error('Failed to mark all as read:', err)
       throw err
@@ -118,6 +131,10 @@ export const useAnnouncementStore = defineStore('announcements', () => {
   }
 
   function reset() {
+    fetchGeneration++
+    if (popupTimer) clearTimeout(popupTimer)
+    popupTimer = undefined
+    popupTransitioning.value = false
     announcements.value = []
     lastFetchTime.value = 0
     shownPopupIds = new Set()
@@ -133,6 +150,7 @@ export const useAnnouncementStore = defineStore('announcements', () => {
     currentPopup,
     // Getters
     unreadCount,
+    popupBlocking,
     // Actions
     fetchAnnouncements,
     dismissPopup,

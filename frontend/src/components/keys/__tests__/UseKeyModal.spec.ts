@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
-const { copyToClipboardMock } = vi.hoisted(() => ({
-  copyToClipboardMock: vi.fn().mockResolvedValue(true)
+const { copyToClipboardMock, saveAsMock } = vi.hoisted(() => ({
+  copyToClipboardMock: vi.fn().mockResolvedValue(true),
+  saveAsMock: vi.fn()
 }))
 
 vi.mock('vue-i18n', () => ({
@@ -18,9 +19,422 @@ vi.mock('@/composables/useClipboard', () => ({
   })
 }))
 
+vi.mock('file-saver', () => ({
+  saveAs: saveAsMock
+}))
+
 import UseKeyModal from '../UseKeyModal.vue'
+import type { GroupPlatform } from '@/types'
+
+function readBlobAsText(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.addEventListener('load', () => resolve(String(reader.result || '')))
+    reader.addEventListener('error', () => reject(reader.error))
+    reader.readAsText(blob)
+  })
+}
+
+describe('嵌入接入配置', () => {
+  const create = (props: Partial<InstanceType<typeof UseKeyModal>['$props']> = {}) => mount(UseKeyModal, {
+    props: {
+      show: true, embedded: true, apiKey: 'sk-local-preview-only',
+      baseUrl: 'https://example.test/site/', platform: 'openai', ...props
+    },
+    global: { stubs: { BaseDialog: { template: '<section data-testid="dialog"><slot /><slot name="footer" /></section>' }, Icon: true } }
+  })
+  afterEach(() => {
+    copyToClipboardMock.mockClear()
+    saveAsMock.mockClear()
+  })
+
+  it('TypeSafe 始终使用 System One，包括旧 Claude 限制与嵌入客户端选择', async () => {
+    const wrapper = create({ platform: 'typesafe', claudeCodeOnly: true, selectedClient: 'claude', baseUrl: 'https://example.test/site/v1/' })
+    const content = wrapper.get('pre').text()
+    expect(content).toContain('https://example.test/site/v1/systemone')
+    expect(content).toContain('"model": "jev-latest"')
+    expect(content).not.toContain('ANTHROPIC_')
+    await wrapper.setProps({ embedded: false, quickSetup: true })
+    expect(wrapper.find('[data-testid="setup-open-ccs"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="setup-mode-import"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('keys.useKeyModal.typesafe.note')
+    expect(wrapper.text()).toContain('keys.useKeyModal.cliTabs.systemOne')
+    wrapper.unmount()
+  })
+
+  it('System One Unix 与 PowerShell 安全转义地址和密钥，并保留 JSON 模型', async () => {
+    const apiKey = "sk-$(whoami)'quoted'"
+    const baseUrl = "https://example.test/$(whoami)/'quoted'"
+    const model = 'vendor/模型 "$HOME"'
+    const wrapper = create({ platform: 'typesafe', baseUrl, apiKey, selectedModel: model })
+    expect(wrapper.get('pre').text()).toContain(`curl -X POST 'https://example.test/$(whoami)/'"'"'quoted'"'"'/v1/systemone'`)
+    expect(wrapper.get('pre').text()).toContain(`'Authorization: Bearer sk-$(whoami)'"'"'quoted'"'"''`)
+    await wrapper.setProps({ selectedShell: 'powershell' })
+    const content = wrapper.get('pre').text()
+    expect(content).toContain('$headers = @{ Authorization = "Bearer sk-`$(whoami)\'quoted\'" }')
+    expect(content).toContain('-Uri "https://example.test/`$(whoami)/\'quoted\'/v1/systemone"')
+    expect(content).toContain('[System.Text.Encoding]::UTF8.GetBytes($body)')
+    expect(JSON.parse(content.split("$body = @'\n")[1]!.split("\n'@")[0]!).model).toBe(model)
+    await wrapper.setProps({ apiKey: 'sk-safe-key', maskSecrets: true })
+    expect(wrapper.get('pre').text()).not.toContain('sk-safe-key')
+    await wrapper.findAll('button').find(button => button.text() === 'keys.useKeyModal.copy')!.trigger('click')
+    expect(copyToClipboardMock.mock.calls.at(-1)![0]).toContain('sk-safe-key')
+    wrapper.unmount()
+  })
+
+  it('System One CMD 保留 curl JSON 引号，特殊模型和密钥须切换 PowerShell', async () => {
+    const wrapper = create({ platform: 'typesafe', selectedShell: 'cmd' })
+    expect(wrapper.get('pre').text()).toContain('--data "{\\"model\\":\\"jev-latest\\"')
+    await wrapper.setProps({ selectedModel: 'model&whoami' })
+    expect(wrapper.get('[role="alert"]').text()).toBe('keys.useKeyModal.typesafe.cmdUnsupported')
+    expect(wrapper.find('pre').exists()).toBe(false)
+    await wrapper.setProps({ selectedModel: '', apiKey: 'sk-%PATH%' })
+    expect(wrapper.get('[role="alert"]').text()).toBe('keys.useKeyModal.typesafe.cmdUnsupported')
+    await wrapper.setProps({ selectedShell: 'powershell' })
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('pre').text()).toContain('sk-%PATH%')
+    wrapper.unmount()
+  })
+
+  it('直接展示配置并保留 Codex 高级项，隐藏内部导航和弹窗', async () => {
+    const wrapper = create({ quickSetup: true })
+    expect(wrapper.find('[data-testid="dialog"]').exists()).toBe(false)
+    expect(wrapper.find('nav').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="setup-connection"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="setup-import-panel"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('common.close')
+    expect(wrapper.text()).not.toContain('keys.useKeyModal.openai.description')
+    expect(wrapper.find('[data-testid="codex-auth-mode-api-key"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="codex-model-catalog"]').exists()).toBe(true)
+    expect(wrapper.findAll('pre')).toHaveLength(1)
+    expect(wrapper.get('pre').text()).toContain('experimental_bearer_token = "sk-local-preview-only"')
+    await wrapper.get('[data-testid="codex-auth-mode-legacy"]').trigger('click')
+    expect(wrapper.findAll('pre')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('外部切换 Shell 与客户端仍遵守分组限制', async () => {
+    const wrapper = create({ selectedClient: 'codex-ws', selectedShell: 'windows' })
+    expect(wrapper.text()).toContain('%userprofile%\\.codex\\config.toml')
+    expect(wrapper.find('pre').text()).toContain('supports_websockets = true')
+    await wrapper.setProps({ platform: 'gemini', selectedClient: 'grok', selectedShell: 'powershell' })
+    expect(wrapper.find('pre').text()).toContain('$env:GEMINI_API_KEY=')
+    await wrapper.setProps({ claudeCodeOnly: true, selectedClient: 'codex' })
+    expect(wrapper.find('pre').text()).toContain('$env:ANTHROPIC_AUTH_TOKEN=')
+    expect(wrapper.text()).not.toContain('keys.useKeyModal.gemini.note')
+    expect(wrapper.text()).not.toContain('keys.useKeyModal.note')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['openai', 'codex'], ['openai', 'codex-ws'], ['grok', 'codex'], ['composite', 'codex']
+  ])('%s/%s 保留自定义模型并转义 TOML', (platform, selectedClient) => {
+    const model = 'vendor/model "custom"\\path'
+    const wrapper = create({ platform: platform as GroupPlatform, selectedClient, selectedModel: model })
+    const content = wrapper.findAll('pre').map(block => block.text()).join('\n')
+    expect(content).toContain('model = "vendor/model \\"custom\\"\\\\path"')
+    expect(content).not.toContain('model = "gpt-5.5"')
+    wrapper.unmount()
+  })
+
+  it('Claude JSON 与 Shell 都保留可打印特殊字符模型，空值恢复默认', async () => {
+    const model = 'vendor/模型 "$HOME" `echo hi` \\path'
+    const wrapper = create({ platform: 'anthropic', selectedModel: model })
+    expect(JSON.parse(wrapper.findAll('pre')[1]!.text()).env.ANTHROPIC_MODEL).toBe(model)
+    expect(wrapper.find('pre').text()).toContain(`export ANTHROPIC_MODEL='vendor/模型 "$HOME" \`echo hi\` \\path'`)
+    await wrapper.setProps({ selectedShell: 'powershell' })
+    expect(wrapper.find('pre').text()).toContain('$env:ANTHROPIC_MODEL="vendor/模型 `"`$HOME`" ``echo hi`` \\path"')
+    await wrapper.setProps({ selectedModel: '' })
+    expect(JSON.parse(wrapper.findAll('pre')[1]!.text()).env.ANTHROPIC_MODEL).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('Gemini 高亮预览与实际复制均使用转义后的模型', async () => {
+    const wrapper = create({ platform: 'gemini', selectedModel: 'model/$USER"' })
+    const content = wrapper.find('pre').text()
+    expect(content).toContain(`GEMINI_MODEL='model/$USER"'`)
+    const copy = wrapper.findAll('button').find(button => button.text() === 'keys.useKeyModal.copy')!
+    await copy.trigger('click')
+    expect(copyToClipboardMock).toHaveBeenLastCalledWith(content, 'keys.copied')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['anthropic', 'claude', 'ANTHROPIC_BASE_URL', ''],
+    ['gemini', 'gemini', 'GOOGLE_GEMINI_BASE_URL', ''],
+    ['antigravity', 'claude', 'ANTHROPIC_BASE_URL', '/antigravity'],
+    ['grok', 'claude', 'ANTHROPIC_BASE_URL', ''],
+    ['grok', 'grok', 'GROK_MODELS_BASE_URL', '/v1']
+  ])('%s/%s 地址中的命令替换与单引号不会进入可展开的 Shell 字符串', async (platform, selectedClient, variable, suffix) => {
+    const wrapper = create({
+      platform: platform as GroupPlatform, selectedClient,
+      baseUrl: "https://example.test/$(whoami)/$HOME/'quoted'!"
+    })
+    const expected = `export ${variable}='https://example.test/$(whoami)/$HOME/'"'"'quoted'"'"'!${suffix}'`
+    const preview = wrapper.find('pre').text()
+    expect(preview.split('\n')[0]).toBe(expected)
+    const copy = wrapper.findAll('button').find(button => button.text() === 'keys.useKeyModal.copy')!
+    await copy.trigger('click')
+    expect(copyToClipboardMock.mock.calls.at(-1)![0].split('\n')[0]).toBe(expected)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['anthropic', 'claude', 'ANTHROPIC_BASE_URL', 'powershell', ''],
+    ['gemini', 'gemini', 'GOOGLE_GEMINI_BASE_URL', 'powershell', ''],
+    ['grok', 'grok', 'GROK_MODELS_BASE_URL', 'windows', '/v1']
+  ])('%s/%s PowerShell 地址禁用变量和表达式求值', (platform, selectedClient, variable, selectedShell, suffix) => {
+    const wrapper = create({
+      platform: platform as GroupPlatform, selectedClient, selectedShell,
+      baseUrl: 'https://example.test/$(whoami)/$HOME'
+    })
+    expect(wrapper.find('pre').text().split('\n')[0]).toBe(`$env:${variable}="https://example.test/\`$(whoami)/\`$HOME${suffix}"`)
+    expect(wrapper.text()).not.toContain('keys.useKeyModal.note')
+    wrapper.unmount()
+  })
+
+  it('Unix 模型和密钥中的历史展开、反引号和单引号被完整保留为字面值', async () => {
+    const model = "custom!/$HOME/$(whoami)/`uname`/'quoted'"
+    const apiKey = "sk-!$(whoami)`uname`'tail"
+    const wrapper = create({ platform: 'anthropic', selectedModel: `  ${model}  `, apiKey })
+    const content = wrapper.find('pre').text()
+    expect(content).toContain('export ANTHROPIC_MODEL=\'custom!/$HOME/$(whoami)/`uname`/\'"\'"\'quoted\'"\'"\'\'')
+    expect(content).toContain('export ANTHROPIC_AUTH_TOKEN=\'sk-!$(whoami)`uname`\'"\'"\'tail\'')
+    expect(JSON.parse(wrapper.findAll('pre')[1]!.text()).env.ANTHROPIC_MODEL).toBe(model)
+    await wrapper.setProps({ maskSecrets: true })
+    expect(wrapper.find('pre').text()).toContain('<API_KEY>')
+    expect(wrapper.find('pre').text()).not.toContain('sk-!')
+    wrapper.unmount()
+  })
+
+  it('CMD 地址不能触发变量或历史展开，并支持安全字符的带引号赋值', async () => {
+    const wrapper = create({ platform: 'gemini', selectedShell: 'cmd', baseUrl: 'https://example.test/$()', selectedModel: 'a&b' })
+    expect(wrapper.find('pre').text()).toContain('set "GOOGLE_GEMINI_BASE_URL=https://example.test/$()"')
+    expect(wrapper.find('pre').text()).toContain('set "GEMINI_MODEL=a&b"')
+    await wrapper.setProps({ baseUrl: 'https://example.test/%PATH%/!USER!' })
+    expect(wrapper.get('[role="alert"]').text()).toBe('keys.quickSetup.invalidEndpoint')
+    expect(wrapper.find('pre').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('模型长度按 Unicode 码点计算且空白选择回默认', async () => {
+    const model = '😀'.repeat(256)
+    const wrapper = create({ selectedClient: 'opencode', selectedModel: model })
+    expect(JSON.parse(wrapper.find('pre').text()).model).toBe(`openai/${model}`)
+    await wrapper.setProps({ selectedModel: `${model}😀` })
+    expect(wrapper.get('[role="alert"]').text()).toBe('keys.quickSetup.invalidModel')
+    await wrapper.setProps({ selectedModel: '  ' })
+    expect(JSON.parse(wrapper.find('pre').text()).model).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('Grok 自定义模型有对应定义且设为默认，保留旧模型目录', () => {
+    const wrapper = create({ platform: 'grok', selectedModel: 'custom/"quoted"' })
+    const content = wrapper.findAll('pre')[1]!.text()
+    expect(content).toContain('[model."custom/\\"quoted\\""]')
+    expect(content).toContain('default = "custom/\\"quoted\\""')
+    expect(content).toContain('[model."grok-build-0.1"]')
+    wrapper.unmount()
+  })
+
+  it('OpenCode 新模型同时生成顶层选择和定义，并防原型属性冲突', async () => {
+    const wrapper = create({ selectedClient: 'opencode', selectedModel: 'vendor/model' })
+    const config = () => JSON.parse(wrapper.find('pre').text())
+    expect(config().model).toBe('openai/vendor/model')
+    expect(config().provider.openai.models['vendor/model']).toEqual({ name: 'vendor/model' })
+    expect(config().provider.openai.models['gpt-5.5']).toBeDefined()
+    await wrapper.setProps({ selectedModel: '__proto__' })
+    expect(Object.hasOwn(config().provider.openai.models, '__proto__')).toBe(true)
+    await wrapper.setProps({ selectedModel: '' })
+    expect(config().model).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('非法模型显式报错且没有可复制下载的配置，CMD 特殊输入可以切换 Shell', async () => {
+    const wrapper = create({ selectedModel: 'model\nnext' })
+    expect(wrapper.get('[role="alert"]').text()).toBe('keys.quickSetup.invalidModel')
+    expect(wrapper.find('pre').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="download-setup-file"]').exists()).toBe(false)
+    await wrapper.setProps({ platform: 'anthropic', selectedShell: 'cmd', selectedModel: 'model%PATH%' })
+    expect(wrapper.get('[role="alert"]').text()).toBe('keys.quickSetup.invalidModelCmd')
+    await wrapper.setProps({ selectedShell: 'powershell' })
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.find('pre').text()).toContain('model%PATH%')
+    wrapper.unmount()
+  })
+
+  it('预览遮罩不影响复制和安全文件名下载，终端命令不能下载', async () => {
+    const wrapper = create({ platform: 'gemini', maskSecrets: true })
+    expect(wrapper.find('pre').text()).toContain('<API_KEY>')
+    expect(wrapper.html()).not.toContain('sk-local-preview-only')
+    expect(wrapper.find('[data-testid="download-setup-file"]').exists()).toBe(false)
+    await wrapper.setProps({ platform: 'anthropic' })
+    expect(wrapper.findAll('[data-testid="download-setup-file"]')).toHaveLength(1)
+    await wrapper.get('[data-testid="download-setup-file"]').trigger('click')
+    expect(saveAsMock).toHaveBeenCalledWith(expect.any(Blob), 'settings.json')
+    const downloaded = await readBlobAsText(saveAsMock.mock.calls[0]![0])
+    expect(JSON.parse(downloaded).env.ANTHROPIC_AUTH_TOKEN).toBe('sk-local-preview-only')
+    const copy = wrapper.findAll('button').find(button => button.text() === 'keys.useKeyModal.copy')!
+    await copy.trigger('click')
+    expect(copyToClipboardMock.mock.calls.at(-1)![0]).toContain('sk-local-preview-only')
+    await wrapper.setProps({ maskSecrets: false })
+    expect(wrapper.find('pre').text()).toContain('sk-local-preview-only')
+    wrapper.unmount()
+  })
+
+  it.each(['https://example.test/site/', 'https://example.test/site/v1/', 'https://example.test/site/antigravity/v1/'])('Antigravity 归一化 %s 并保持摘要一致', async baseUrl => {
+    const wrapper = create({ baseUrl, platform: 'antigravity', embedded: false, quickSetup: true })
+    expect(wrapper.get('[data-testid="setup-connection"]').text()).toContain('https://example.test/site/antigravity')
+    await wrapper.get('[data-testid="setup-mode-commands"]').trigger('click')
+    expect(wrapper.find('pre').text()).toContain('ANTHROPIC_BASE_URL="https://example.test/site/antigravity"')
+    await wrapper.setProps({ selectedClient: 'gemini' })
+    expect(wrapper.find('pre').text()).toContain('GOOGLE_GEMINI_BASE_URL="https://example.test/site/antigravity"')
+    wrapper.unmount()
+  })
+})
 
 describe('UseKeyModal', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    saveAsMock.mockClear()
+  })
+
+  it('一键接入默认隐藏完整密钥，支持复制和切换配置命令', async () => {
+    const apiKey = 'sk-local-setup-test-key-123456'
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, quickSetup: true, keyName: '本地密钥', groupName: 'Claude', apiKey, baseUrl: 'https://api.example.test', platform: 'anthropic' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' }, Icon: true } },
+    })
+    expect(wrapper.get('[data-testid="setup-connection"]').text()).toContain('本地密钥')
+    expect(wrapper.get('[data-testid="setup-masked-key"]').text()).not.toContain(apiKey)
+    expect(wrapper.find('pre code').exists()).toBe(false)
+    await wrapper.get('[data-testid="copy-setup-key"]').trigger('click')
+    expect(copyToClipboardMock).toHaveBeenLastCalledWith(apiKey, 'keys.copied')
+    await wrapper.get('[data-testid="copy-setup-endpoint"]').trigger('click')
+    expect(copyToClipboardMock).toHaveBeenLastCalledWith('https://api.example.test', 'keys.copied')
+    await wrapper.setProps({ platform: 'antigravity' })
+    await wrapper.get('[data-testid="copy-setup-endpoint"]').trigger('click')
+    expect(copyToClipboardMock).toHaveBeenLastCalledWith('https://api.example.test/antigravity', 'keys.copied')
+    await wrapper.setProps({ platform: 'anthropic' })
+    await wrapper.get('[data-testid="setup-open-ccs"]').trigger('click')
+    expect(wrapper.emitted('ccs-import')).toHaveLength(1)
+    await wrapper.get('[data-testid="setup-mode-commands"]').trigger('click')
+    expect(wrapper.find('pre code').text()).toContain('ANTHROPIC_BASE_URL')
+    expect(wrapper.find('pre code').text()).toContain(apiKey)
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true, apiKey: 'sk-another-local-fixture' })
+    expect(wrapper.find('[data-testid="setup-import-panel"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain(apiKey)
+    wrapper.unmount()
+  })
+
+  it('管理员隐藏 CCS 时一键接入仅显示配置命令', async () => {
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, quickSetup: true, hideCcsImport: true, apiKey: 'sk-local-only', baseUrl: '', platform: 'anthropic' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' }, Icon: true } },
+    })
+    expect(wrapper.find('[data-testid="setup-mode-import"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="setup-open-ccs"]').exists()).toBe(false)
+    expect(wrapper.find('pre code').text()).toContain(window.location.origin)
+    wrapper.unmount()
+  })
+
+  it('shows only Claude Code for Claude Code-only groups', async () => {
+    const wrapper = mount(UseKeyModal, {
+      props: {
+        show: true,
+        apiKey: 'sk-anthropic-test',
+        baseUrl: 'https://example.com/v1',
+        platform: 'anthropic'
+      },
+      global: {
+        stubs: {
+          BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+          Icon: { template: '<span />' }
+        }
+      }
+    })
+
+    const clientTabs = () => wrapper.find('nav[aria-label="Client"]').text()
+    expect(clientTabs()).toContain('keys.useKeyModal.cliTabs.codexCli')
+    expect(clientTabs()).toContain('keys.useKeyModal.cliTabs.opencode')
+
+    const codexTab = wrapper.find('nav[aria-label="Client"]').findAll('button').find(
+      (button) => button.text().includes('keys.useKeyModal.cliTabs.codexCli')
+    )
+    await codexTab!.trigger('click')
+    await wrapper.setProps({ claudeCodeOnly: true })
+
+    expect(clientTabs()).toContain('keys.useKeyModal.cliTabs.claudeCode')
+    expect(clientTabs()).not.toContain('keys.useKeyModal.cliTabs.codexCli')
+    expect(clientTabs()).not.toContain('keys.useKeyModal.cliTabs.opencode')
+    expect(wrapper.find('pre code').text()).toContain('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC')
+
+    await wrapper.setProps({ platform: 'openai' })
+    expect(clientTabs()).toContain('keys.useKeyModal.cliTabs.claudeCode')
+    expect(clientTabs()).not.toContain('keys.useKeyModal.cliTabs.codexCli')
+    expect(clientTabs()).not.toContain('keys.useKeyModal.cliTabs.opencode')
+    expect(wrapper.find('pre code').text()).toContain('ANTHROPIC_BASE_URL')
+  })
+
+  it.each(['openai', 'gemini', 'grok', 'antigravity'] as const)('仅允许 Claude Code 的 %s 分组生成对应 Anthropic 配置', (platform) => {
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey: 'sk-local-fixture', baseUrl: 'https://api.example.test/v1/', platform, claudeCodeOnly: true },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } },
+    })
+    const expectedBase = platform === 'antigravity' ? 'https://api.example.test/antigravity' : 'https://api.example.test'
+    const code = wrapper.findAll('pre code').map((block) => block.text()).join('\n')
+    expect(code).toContain(`ANTHROPIC_BASE_URL="${expectedBase}"`)
+    expect(code).not.toContain('GOOGLE_GEMINI_BASE_URL')
+    expect(code).not.toContain('grok-4.5')
+    wrapper.unmount()
+  })
+
+  it('omits the attribution override from every standard Claude Code setup form', async () => {
+    const wrapper = mount(UseKeyModal, {
+      props: {
+        show: true,
+        apiKey: 'sk-anthropic-test',
+        baseUrl: 'https://example.com/v1',
+        platform: 'anthropic'
+      },
+      global: {
+        stubs: {
+          BaseDialog: {
+            template: '<div><slot /><slot name="footer" /></div>'
+          },
+          Icon: {
+            template: '<span />'
+          }
+        }
+      }
+    })
+
+    for (const [shell, trafficSetting] of [
+      ['macOS / Linux', 'export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1'],
+      ['Windows CMD', 'set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1'],
+      ['PowerShell', '$env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1']
+    ]) {
+      if (shell !== 'macOS / Linux') {
+        const shellTab = wrapper.findAll('button').find(
+          (button) => button.text().trim() === shell
+        )
+        expect(shellTab).toBeDefined()
+        await shellTab!.trigger('click')
+        await nextTick()
+      }
+
+      const codeBlocks = wrapper.findAll('pre code').map((code) => code.text())
+      const allCode = codeBlocks.join('\n')
+      const settings = JSON.parse(codeBlocks.find((content) => content.includes('"$schema"'))!)
+
+      expect(allCode).not.toContain('CLAUDE_CODE_ATTRIBUTION_HEADER')
+      expect(allCode).toContain(trafficSetting)
+      expect(settings.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1')
+      expect(settings.env).not.toHaveProperty('CLAUDE_CODE_ATTRIBUTION_HEADER')
+    }
+  })
+
   it('renders Grok Build and OpenCode setup for Grok groups', async () => {
     const wrapper = mount(UseKeyModal, {
       props: {
@@ -161,6 +575,10 @@ describe('UseKeyModal', () => {
     const parsedSettings = JSON.parse(settingsConfig!)
     expect(parsedSettings.$schema).toBe('https://json.schemastore.org/claude-code-settings.json')
     expect(parsedSettings.env.ANTHROPIC_MODEL).toBe('grok-4.5')
+    expect(codeBlocks.join('\n')).not.toContain('CLAUDE_CODE_ATTRIBUTION_HEADER')
+    expect(codeBlocks.join('\n')).toContain('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC')
+    expect(parsedSettings.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1')
+    expect(parsedSettings.env).not.toHaveProperty('CLAUDE_CODE_ATTRIBUTION_HEADER')
     expect(wrapper.text()).toContain('keys.useKeyModal.claudeSettingsHint')
     expect(wrapper.text()).toContain('keys.useKeyModal.grok.claudeNote')
     expect(wrapper.find('nav[aria-label="Client"]').classes()).toContain('min-w-max')
@@ -177,6 +595,11 @@ describe('UseKeyModal', () => {
     expect(codeBlocks.join('\n')).toContain('set ANTHROPIC_MODEL=grok-4.5')
     expect(codeBlocks.join('\n')).toContain('set ANTHROPIC_DEFAULT_FABLE_MODEL=grok-4.5')
     expect(codeBlocks.join('\n')).toContain('set CLAUDE_CODE_SUBAGENT_MODEL=grok-4.5')
+    expect(codeBlocks.join('\n')).toContain('set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1')
+    expect(codeBlocks.join('\n')).not.toContain('CLAUDE_CODE_ATTRIBUTION_HEADER')
+    const cmdSettings = JSON.parse(codeBlocks.find((content) => content.includes('"$schema"'))!)
+    expect(cmdSettings.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1')
+    expect(cmdSettings.env).not.toHaveProperty('CLAUDE_CODE_ATTRIBUTION_HEADER')
 
     const powershellTab = wrapper.findAll('button').find(
       (button) => button.text().trim() === 'PowerShell'
@@ -190,6 +613,11 @@ describe('UseKeyModal', () => {
     expect(codeBlocks.join('\n')).toContain('$env:ANTHROPIC_MODEL="grok-4.5"')
     expect(codeBlocks.join('\n')).toContain('$env:ANTHROPIC_DEFAULT_FABLE_MODEL="grok-4.5"')
     expect(codeBlocks.join('\n')).toContain('$env:CLAUDE_CODE_SUBAGENT_MODEL="grok-4.5"')
+    expect(codeBlocks.join('\n')).toContain('$env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1"')
+    expect(codeBlocks.join('\n')).not.toContain('CLAUDE_CODE_ATTRIBUTION_HEADER')
+    const powershellSettings = JSON.parse(codeBlocks.find((content) => content.includes('"$schema"'))!)
+    expect(powershellSettings.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1')
+    expect(powershellSettings.env).not.toHaveProperty('CLAUDE_CODE_ATTRIBUTION_HEADER')
     expect(wrapper.text()).toContain('%USERPROFILE%\\.claude\\settings.json')
 
     const copyButton = wrapper.findAll('button').find((button) =>
@@ -263,7 +691,7 @@ describe('UseKeyModal', () => {
     expect(codeBlocks.join('\n')).toContain('experimental_bearer_token = "sk-grok-codex-test"')
   })
 
-  it('keeps legacy OpenAI Codex config as the default', () => {
+  it('keeps legacy OpenAI Codex config available when selected', async () => {
     const wrapper = mount(UseKeyModal, {
       props: {
         show: true,
@@ -283,28 +711,74 @@ describe('UseKeyModal', () => {
       }
     })
 
+    await wrapper.get('[data-testid="codex-auth-mode-legacy"]').trigger('click')
+    await nextTick()
+
     const codeBlocks = wrapper.findAll('pre code').map((code) => code.text())
     const configToml = codeBlocks.find((content) => content.includes('model_provider = "OpenAI"'))
 
     expect(configToml).toBeDefined()
-    expect(configToml).toContain('model = "gpt-5.5"')
-    expect(configToml).toContain('review_model = "gpt-5.5"')
+    expect(configToml).toContain('model = "gpt-6.1-sol"')
+    expect(configToml).toContain('review_model = "gpt-6.1-sol"')
     expect(configToml).not.toContain('model = "gpt-5.4"')
     expect(configToml).not.toContain('model_context_window')
     expect(configToml).not.toContain('model_auto_compact_token_limit')
+    expect(configToml?.split('[model_providers.')[0]).toContain('web_search = "live"')
     expect(configToml).toContain('requires_openai_auth = true')
+    expect(configToml).not.toContain('experimental_bearer_token')
     expect(configToml).not.toContain('x-openai-actor-authorization')
     expect(configToml).not.toContain('env_key')
     expect(configToml).not.toContain('image_generation')
     expect(configToml).not.toContain('supports_websockets')
     expect(configToml).not.toContain('responses_websockets_v2')
-    expect(configToml).toContain('[features]\ngoals = true')
+    const features = configToml?.split('[features]\n')[1]?.split('\n[')[0]
+    expect(features).toContain('goals = true')
+    expect(configToml).not.toContain('model_reasoning_effort = "xhigh"')
     expect(codeBlocks).toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
     expect(wrapper.text()).toContain('auth.json')
     expect(wrapper.find('[data-testid="codex-api-key-restart-notice"]').exists()).toBe(false)
   })
 
-  it('renders API Key Mode authorization in OpenAI Codex config', async () => {
+  it('normalizes OpenAI Codex and Claude base URLs independently', async () => {
+    const wrapper = mount(UseKeyModal, {
+      props: {
+        show: true,
+        apiKey: 'sk-test',
+        baseUrl: 'https://example.com',
+        platform: 'openai',
+        allowMessagesDispatch: true
+      },
+      global: {
+        stubs: {
+          BaseDialog: {
+            template: '<div><slot /><slot name="footer" /></div>'
+          },
+          Icon: {
+            template: '<span />'
+          }
+        }
+      }
+    })
+
+    const codexConfig = wrapper.findAll('pre code')
+      .map((code) => code.text())
+      .find((content) => content.includes('model_provider = "OpenAI"'))
+    expect(codexConfig).toContain('base_url = "https://example.com/v1"')
+
+    const claudeTab = wrapper.findAll('button').find((button) =>
+      button.text().includes('keys.useKeyModal.cliTabs.claudeCode')
+    )
+    expect(claudeTab).toBeDefined()
+    await claudeTab!.trigger('click')
+    await nextTick()
+
+    const claudeConfig = wrapper.findAll('pre code')
+      .map((code) => code.text())
+      .find((content) => content.startsWith('export ANTHROPIC_BASE_URL'))
+    expect(claudeConfig).toContain('ANTHROPIC_BASE_URL="https://example.com"')
+  })
+
+  it('defaults to API Key Mode with native image generation in OpenAI Codex config', async () => {
     const wrapper = mount(UseKeyModal, {
       props: {
         show: true,
@@ -325,7 +799,6 @@ describe('UseKeyModal', () => {
     })
 
     const apiKeyMode = wrapper.get('[data-testid="codex-auth-mode-api-key"]')
-    await apiKeyMode.trigger('click')
     await nextTick()
 
     const codeBlocks = wrapper.findAll('pre code').map((code) => code.text())
@@ -334,11 +807,15 @@ describe('UseKeyModal', () => {
     expect(apiKeyMode.attributes('aria-checked')).toBe('true')
     expect(configToml).toBeDefined()
     expect(configToml).toContain('requires_openai_auth = false')
+    expect(configToml?.split('[model_providers.')[0]).toContain('web_search = "live"')
+    expect(configToml).toContain('experimental_bearer_token = "sk-test"')
     expect(configToml).toContain('http_headers = { "x-openai-actor-authorization" = "local-image-extension" }')
+    expect(configToml).toContain('model_catalog_url = "https://example.com/v1/models"')
+    expect(configToml).not.toContain('model_catalog_json')
     expect(configToml).not.toContain('env_key')
-    expect(configToml).not.toContain('image_generation')
-    expect(codeBlocks).toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
-    expect(wrapper.text()).toContain('auth.json')
+    expect(configToml?.split('[features]\n')[1]).toContain('image_generation = true')
+    expect(codeBlocks).not.toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
+    expect(wrapper.text()).not.toContain('auth.json')
 
     const restartNotice = wrapper.get('[data-testid="codex-api-key-restart-notice"]')
     expect(restartNotice.text()).toContain(
@@ -354,7 +831,7 @@ describe('UseKeyModal', () => {
     )
   })
 
-  it('keeps legacy OpenAI Codex WebSocket config as the default', async () => {
+  it('keeps legacy OpenAI Codex WebSocket config available when selected', async () => {
     const wrapper = mount(UseKeyModal, {
       props: {
         show: true,
@@ -374,6 +851,8 @@ describe('UseKeyModal', () => {
       }
     })
 
+    await wrapper.get('[data-testid="codex-auth-mode-legacy"]').trigger('click')
+
     const wsTab = wrapper.findAll('button').find((button) =>
       button.text().includes('keys.useKeyModal.cliTabs.codexCliWs')
     )
@@ -386,17 +865,21 @@ describe('UseKeyModal', () => {
     const configToml = codeBlocks.find((content) => content.includes('supports_websockets = true'))
 
     expect(configToml).toBeDefined()
-    expect(configToml).toContain('model = "gpt-5.5"')
-    expect(configToml).toContain('review_model = "gpt-5.5"')
+    expect(configToml).toContain('model = "gpt-6.1-sol"')
+    expect(configToml).toContain('review_model = "gpt-6.1-sol"')
     expect(configToml).not.toContain('model = "gpt-5.4"')
     expect(configToml).not.toContain('model_context_window')
     expect(configToml).not.toContain('model_auto_compact_token_limit')
+    expect(configToml?.split('[model_providers.')[0]).toContain('web_search = "live"')
     expect(configToml).toContain('requires_openai_auth = true')
+    expect(configToml).not.toContain('experimental_bearer_token')
     expect(configToml).not.toContain('x-openai-actor-authorization')
     expect(configToml).not.toContain('env_key')
     expect(configToml).not.toContain('image_generation')
     expect(configToml).toContain('supports_websockets = true')
-    expect(configToml).toContain('[features]\nresponses_websockets_v2 = true\ngoals = true')
+    const features = configToml?.split('[features]\n')[1]?.split('\n[')[0]
+    expect(features).toContain('responses_websockets_v2 = true')
+    expect(features).toContain('goals = true')
     expect(codeBlocks).toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
     expect(wrapper.text()).toContain('auth.json')
   })
@@ -433,16 +916,23 @@ describe('UseKeyModal', () => {
 
     const codeBlocks = wrapper.findAll('pre code').map((code) => code.text())
     const configToml = codeBlocks.find((content) => content.includes('supports_websockets = true'))
+    expect(configToml).toContain('model_catalog_url = "https://example.com/v1/models"')
+    expect(configToml).not.toContain('model_catalog_json')
 
     expect(wrapper.get('[data-testid="codex-auth-mode-api-key"]').attributes('aria-checked')).toBe('true')
     expect(configToml).toBeDefined()
     expect(configToml).toContain('requires_openai_auth = false')
+    expect(configToml?.split('[model_providers.')[0]).toContain('web_search = "live"')
+    expect(configToml).toContain('experimental_bearer_token = "sk-test"')
     expect(configToml).toContain('http_headers = { "x-openai-actor-authorization" = "local-image-extension" }')
     expect(configToml).not.toContain('env_key')
-    expect(configToml).not.toContain('image_generation')
+    expect(configToml?.split('[features]\n')[1]).toContain('image_generation = true')
     expect(configToml).toContain('supports_websockets = true')
-    expect(configToml).toContain('[features]\nresponses_websockets_v2 = true\ngoals = true')
-    expect(codeBlocks).toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
+    const features = configToml?.split('[features]\n')[1]?.split('\n[')[0]
+    expect(features).toContain('responses_websockets_v2 = true')
+    expect(features).toContain('goals = true')
+    expect(codeBlocks).not.toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
+    expect(wrapper.text()).not.toContain('auth.json')
   })
 
   it('resets Codex authentication mode when the modal reopens or platform changes', async () => {
@@ -465,21 +955,21 @@ describe('UseKeyModal', () => {
       }
     })
 
-    await wrapper.get('[data-testid="codex-auth-mode-api-key"]').trigger('click')
+    await wrapper.get('[data-testid="codex-auth-mode-legacy"]').trigger('click')
     await wrapper.setProps({ show: false })
     await wrapper.setProps({ show: true })
     await nextTick()
 
-    expect(wrapper.get('[data-testid="codex-auth-mode-legacy"]').attributes('aria-checked')).toBe('true')
-    expect(wrapper.findAll('pre code').map((code) => code.text()).join('\n')).toContain('requires_openai_auth = true')
+    expect(wrapper.get('[data-testid="codex-auth-mode-api-key"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.findAll('pre code').map((code) => code.text()).join('\n')).toContain('requires_openai_auth = false')
 
-    await wrapper.get('[data-testid="codex-auth-mode-api-key"]').trigger('click')
+    await wrapper.get('[data-testid="codex-auth-mode-legacy"]').trigger('click')
     await wrapper.setProps({ platform: 'gemini' })
     await wrapper.setProps({ platform: 'openai' })
     await nextTick()
 
-    expect(wrapper.get('[data-testid="codex-auth-mode-legacy"]').attributes('aria-checked')).toBe('true')
-    expect(wrapper.findAll('pre code').map((code) => code.text()).join('\n')).not.toContain('x-openai-actor-authorization')
+    expect(wrapper.get('[data-testid="codex-auth-mode-api-key"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.findAll('pre code').map((code) => code.text()).join('\n')).toContain('x-openai-actor-authorization')
   })
 
   it('renders GPT-5.4 mini entry in OpenCode config', async () => {
@@ -516,7 +1006,7 @@ describe('UseKeyModal', () => {
     expect(codeBlock.text()).not.toContain('"name": "GPT-5.4 Nano"')
   })
 
-  it('renders GPT-5.6 alias and max variants in OpenCode config', async () => {
+  it('renders GPT-5.6 and GPT-6 Astra capabilities in OpenCode config', async () => {
     const wrapper = mount(UseKeyModal, {
       props: {
         show: true,
@@ -545,12 +1035,84 @@ describe('UseKeyModal', () => {
 
     const parsed = JSON.parse(wrapper.find('pre code').text())
     const models = parsed.provider.openai.models
-    for (const model of ['gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']) {
+    for (const model of ['gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna']) {
       expect(models[model]).toBeDefined()
       expect(models[model].variants).toHaveProperty('max')
       expect(models[model].variants).toHaveProperty('xhigh')
     }
     expect(models['gpt-5.6'].name).toBe('GPT-5.6 (Sol)')
+    for (const model of ['gpt-6.2-sol', 'gpt-6.2-astra']) {
+      expect(models[model].variants).not.toHaveProperty('none')
+      expect(models[model].variants).not.toHaveProperty('minimal')
+      expect(models[model].limit).toEqual({ context: 1050000, output: 128000 })
+    }
+    expect(models['gpt-6.1-sol'].variants).not.toHaveProperty('none')
+    expect(models['gpt-6.1-terra']).toEqual({
+      name: 'GPT-6.1 Terra',
+      limit: { context: 1050000, output: 128000 },
+      options: { store: false },
+      variants: { none: {}, low: {}, medium: {}, high: {}, xhigh: {}, max: {} }
+    })
+    expect(models['gpt-6-sol'].variants).toHaveProperty('none')
+    expect(models['gpt-6-luna'].limit).toEqual({ context: 1050000, output: 128000 })
+    expect(models['gpt-6']).toEqual({
+      name: 'GPT-6 (Astra)',
+      limit: { context: 1050000, output: 128000 },
+      options: { store: false },
+      variants: { low: {}, medium: {}, high: {}, xhigh: {}, max: {} }
+    })
+    expect(models['gpt-6-astra']).toEqual({
+      name: 'GPT-6 Astra',
+      limit: { context: 1050000, output: 128000 },
+      options: { store: false },
+      variants: { low: {}, medium: {}, high: {}, xhigh: {}, max: {} }
+    })
+  })
+
+  it('exports Claude 5.5 models on the Anthropic provider with adaptive defaults', async () => {
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey: 'sk-test', baseUrl: 'https://example.com/v1', platform: 'anthropic' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' }, Icon: { template: '<span />' } } }
+    })
+    const tab = wrapper.findAll('button').find(button => button.text().includes('keys.useKeyModal.cliTabs.opencode'))
+    expect(tab).toBeDefined()
+    await tab!.trigger('click')
+    await nextTick()
+    const models = JSON.parse(wrapper.find('pre code').text()).provider.anthropic.models
+    expect(models['claude-opus-5-5'].limit).toEqual({ context: 1000000, output: 128000 })
+    expect(models['claude-opus-5-5'].options).toEqual({ thinking: { type: 'adaptive' }, effort: 'medium' })
+    expect(models['claude-opus-5-5'].variants.xhigh.effort).toBe('xhigh')
+    expect(models['claude-opus-5-5'].variants).not.toHaveProperty('none')
+    expect(models['claude-sonnet-5-5'].limit).toEqual({ context: 1000000, output: 128000 })
+    expect(models['claude-sonnet-5-5'].options).toEqual({ thinking: { type: 'adaptive' }, effort: 'high' })
+    expect(models['claude-sonnet-5-5'].variants.xhigh.effort).toBe('xhigh')
+    expect(models['claude-sonnet-5-5'].variants).not.toHaveProperty('none')
+  })
+
+  it.each([
+    ['claude-fable-5-2', 'Claude Fable 5.2'],
+    ['claude-mythos-5-2', 'Claude Mythos 5.2']
+  ])('exports %s on Anthropic with adaptive thinking and all supported effort levels', async (model, name) => {
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey: 'sk-test', baseUrl: 'https://example.com/v1', platform: 'anthropic' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' }, Icon: { template: '<span />' } } }
+    })
+    const tab = wrapper.findAll('button').find(button => button.text().includes('keys.useKeyModal.cliTabs.opencode'))
+    expect(tab).toBeDefined()
+    await tab!.trigger('click')
+    await nextTick()
+    const config = JSON.parse(wrapper.find('pre code').text()).provider.anthropic.models[model]
+    expect(config.name).toBe(name)
+    expect(config.limit).toEqual({ context: 1000000, output: 128000 })
+    expect(config.modalities).toEqual({ input: ['text', 'image', 'pdf'], output: ['text'] })
+    expect(config.options).toEqual({ thinking: { type: 'adaptive' }, effort: 'high' })
+    expect(config.variants).toEqual({
+      low: { effort: 'low' },
+      medium: { effort: 'medium' },
+      high: { effort: 'high' },
+      xhigh: { effort: 'xhigh' },
+      max: { effort: 'max' }
+    })
   })
 
   it('renders Claude Fable 5 OpenCode config with adaptive thinking', async () => {
@@ -587,11 +1149,317 @@ describe('UseKeyModal', () => {
 
     expect(claudeConfig).toBeDefined()
     const parsed = JSON.parse(claudeConfig!)
+    expect(parsed.provider['antigravity-claude'].models).not.toHaveProperty('claude-fable-5-2')
+    expect(parsed.provider['antigravity-claude'].models).not.toHaveProperty('claude-mythos-5-2')
+    const fable51 = parsed.provider['antigravity-claude'].models['claude-fable-5-1']
     const fable = parsed.provider['antigravity-claude'].models['claude-fable-5']
 
+    expect(fable51.name).toBe('Claude Fable 5.1')
+    expect(fable51.limit).toEqual({ context: 1048576, output: 128000 })
+    expect(fable51.options.thinking).toEqual({ type: 'adaptive' })
+    expect(fable51.options.thinking).not.toHaveProperty('budgetTokens')
     expect(fable.name).toBe('Claude Fable 5')
     expect(fable.limit).toEqual({ context: 1048576, output: 128000 })
     expect(fable.options.thinking).toEqual({ type: 'adaptive' })
     expect(fable.options.thinking).not.toHaveProperty('budgetTokens')
   })
+
+  // Scenario: API Key users can load a routed catalog remotely or download it for older clients.
+  it('offers remote and downloadable Codex catalogs for Composite API keys', async () => {
+    const manifest = {
+      models: [
+        {
+          slug: 'claude-opus-4-8',
+          default_reasoning_level: 'medium',
+          supported_reasoning_levels: [{ effort: 'max', description: 'Maximum reasoning depth' }],
+          input_modalities: ['text'],
+          model_messages: { instructions_template: 'Use the routed model.' }
+        },
+        {
+          slug: 'grok-4.6',
+          default_reasoning_level: 'high',
+          supported_reasoning_levels: [{ effort: 'xhigh', description: 'Extra-high reasoning depth' }],
+          input_modalities: ['text'],
+          model_messages: { instructions_template: 'Use the routed model.' }
+        }
+      ]
+    }
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(manifest)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mount(UseKeyModal, {
+      props: {
+        show: true,
+        apiKey: 'sk-composite-test',
+        baseUrl: 'https://example.com/v1',
+        platform: 'composite'
+      },
+      global: {
+        stubs: {
+          BaseDialog: {
+            template: '<div><slot /><slot name="footer" /></div>'
+          },
+          Icon: {
+            template: '<span />'
+          }
+        }
+      }
+    })
+
+    const codexTab = wrapper.findAll('button').find((button) =>
+      button.text().includes('keys.useKeyModal.cliTabs.codexCli')
+    )
+    expect(codexTab).toBeDefined()
+    await codexTab!.trigger('click')
+    await nextTick()
+
+    const unixConfig = wrapper.findAll('pre code')
+      .map((code) => code.text())
+      .find((content) => content.includes('[model_providers.sub2api]'))
+    expect(unixConfig).toContain('[model_providers.sub2api]\nname = "Sub2API Composite"\nbase_url = "https://example.com/v1"\nmodel_catalog_url = "https://example.com/v1/models"')
+    expect(unixConfig).not.toContain('model_catalog_json')
+    expect(unixConfig).toContain('env_key = "SUB2API_API_KEY"')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="codex-model-catalog-mode"]').setValue('file')
+
+    await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://example.com/v1/models?client_version=0.158.0',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer sk-composite-test' })
+      })
+    )
+    expect(wrapper.get('[data-testid="codex-model-catalog"]').text())
+      .toContain('keys.useKeyModal.codexModelCatalog.download')
+
+    const loadedUnixConfig = wrapper.findAll('pre code')
+      .map((code) => code.text())
+      .find((content) => content.includes('[model_providers.sub2api]'))
+    expect(loadedUnixConfig).toContain('model = "claude-opus-4-8"')
+    expect(loadedUnixConfig).toContain('review_model = "claude-opus-4-8"')
+    expect(loadedUnixConfig).not.toContain('model = "gpt-5.5"')
+    expect(loadedUnixConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+    expect(loadedUnixConfig).not.toContain('model_catalog_url')
+
+    const downloadButton = wrapper.findAll('button').find((button) =>
+      button.text().includes('keys.useKeyModal.codexModelCatalog.download')
+    )
+    expect(downloadButton).toBeDefined()
+    await downloadButton!.trigger('click')
+    expect(saveAsMock).toHaveBeenCalledWith(expect.any(Blob), 'codex-models.json')
+    const downloadedBlob = saveAsMock.mock.calls[0]?.[0] as Blob
+    expect(JSON.parse(await readBlobAsText(downloadedBlob))).toEqual(manifest)
+
+    const windowsTab = wrapper.findAll('button').find((button) => button.text().trim() === 'Windows')
+    expect(windowsTab).toBeDefined()
+    await windowsTab!.trigger('click')
+    await nextTick()
+
+    const windowsConfig = wrapper.findAll('pre code')
+      .map((code) => code.text())
+      .find((content) => content.includes('[model_providers.sub2api]'))
+    // Codex does not expand %userprofile% in config.toml; it only expands ~/.
+    expect(windowsConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+    expect(windowsConfig).not.toContain('%userprofile%')
+    expect(wrapper.get('[data-testid="codex-model-catalog"]').text())
+      .toContain('%userprofile%\\.codex\\codex-models.json')
+  })
+
+  it.each(['anthropic', 'gemini', 'antigravity', 'grok', 'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go'] as const)(
+    'offers Codex catalog configuration for the %s routed group',
+    async (platform) => {
+      const wrapper = mount(UseKeyModal, {
+        props: {
+          show: true,
+          apiKey: `sk-${platform}-test`,
+          baseUrl: 'https://example.com/v1',
+          platform
+        },
+        global: {
+          stubs: {
+            BaseDialog: {
+              template: '<div><slot /><slot name="footer" /></div>'
+            },
+            Icon: {
+              template: '<span />'
+            }
+          }
+        }
+      })
+
+      const codexTab = wrapper.findAll('button').find((button) =>
+        button.text().includes('keys.useKeyModal.cliTabs.codexCli')
+      )
+      expect(codexTab).toBeDefined()
+      await codexTab!.trigger('click')
+      await nextTick()
+
+      expect(wrapper.find('[data-testid="codex-model-catalog"]').exists()).toBe(true)
+      const config = wrapper.findAll('pre code')
+        .map((code) => code.text())
+        .find((content) => content.includes('[model_providers.sub2api]'))
+      expect(config).toContain('model_catalog_url = "https://example.com/v1/models"')
+      expect(config).not.toContain('model_catalog_json')
+      expect(config).toContain('base_url = "https://example.com/v1"')
+      expect(config).toContain('wire_api = "responses"')
+    }
+  )
+
+  // Scenario: the platform-preferred model remains selected when the downloaded catalog contains it.
+  it('keeps the preferred Composite default when it exists in the catalog', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        models: [
+          { slug: 'claude-opus-4-8' },
+          { slug: 'gpt-6.1-sol' }
+        ]
+      })
+    }))
+
+    const wrapper = mount(UseKeyModal, {
+      props: {
+        show: true,
+        apiKey: 'sk-composite-test',
+        baseUrl: 'https://example.com/v1',
+        platform: 'composite'
+      },
+      global: {
+        stubs: {
+          BaseDialog: {
+            template: '<div><slot /><slot name="footer" /></div>'
+          },
+          Icon: {
+            template: '<span />'
+          }
+        }
+      }
+    })
+
+    const codexTab = wrapper.findAll('button').find((button) =>
+      button.text().includes('keys.useKeyModal.cliTabs.codexCli')
+    )
+    expect(codexTab).toBeDefined()
+    await codexTab!.trigger('click')
+    await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
+    await flushPromises()
+
+    const config = wrapper.findAll('pre code')
+      .map((code) => code.text())
+      .find((content) => content.includes('[model_providers.sub2api]'))
+    expect(config).toContain('model = "gpt-6.1-sol"')
+    expect(config).toContain('review_model = "gpt-6.1-sol"')
+  })
+
+  it('offers remote and optional file catalogs for OpenAI in both transport modes and on both platforms', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mount(UseKeyModal, {
+      props: {
+        show: true,
+        apiKey: 'sk-openai-test',
+        baseUrl: 'https://example.com/v1',
+        platform: 'openai'
+      },
+      global: {
+        stubs: {
+          BaseDialog: {
+            template: '<div><slot /><slot name="footer" /></div>'
+          },
+          Icon: {
+            template: '<span />'
+          }
+        }
+      }
+    })
+
+    for (const transport of ['keys.useKeyModal.cliTabs.codexCli', 'keys.useKeyModal.cliTabs.codexCliWs']) {
+      await wrapper.findAll('button').find((button) => button.text().trim() === transport)!.trigger('click')
+      for (const os of ['macOS / Linux', 'Windows']) {
+        await wrapper.findAll('button').find((button) => button.text().trim() === os)!.trigger('click')
+        const configToml = wrapper.findAll('pre code')
+          .map((code) => code.text())
+          .find((content) => content.includes('model_provider = "OpenAI"'))
+        expect(configToml).toContain('model = "gpt-6.1-sol"')
+        expect(configToml).toContain('[model_providers.OpenAI]\nname = "OpenAI"\nbase_url = "https://example.com/v1"\nmodel_catalog_url = "https://example.com/v1/models"')
+        expect(configToml).not.toContain('model_catalog_json')
+        expect(configToml).toContain('requires_openai_auth = false')
+        expect(configToml).not.toContain('client_version')
+        expect(wrapper.find('[data-testid="codex-model-catalog"]').exists()).toBe(true)
+
+        await wrapper.get('[data-testid="codex-model-catalog-mode"]').setValue('file')
+        const fileConfig = wrapper.findAll('pre code')
+          .map((code) => code.text())
+          .find((content) => content.includes('model_provider = "OpenAI"'))!
+        expect(fileConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+        expect(fileConfig).not.toContain('model_catalog_url')
+        expect(fileConfig.indexOf('model_catalog_json')).toBeLessThan(fileConfig.indexOf('[model_providers.OpenAI]'))
+        await wrapper.get('[data-testid="codex-model-catalog-mode"]').setValue('remote')
+      }
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each([1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 1])(
+    'uses file mode only when the manifest exceeds the remote byte limit (%s bytes)',
+    async (responseBytes) => {
+      const manifest = { models: [{ slug: 'gpt-5.5', description: '' }] }
+      manifest.models[0]!.description = 'x'.repeat(responseBytes - JSON.stringify(manifest).length)
+      const responseText = JSON.stringify(manifest)
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () => responseText
+      }))
+      const wrapper = mount(UseKeyModal, {
+        props: {
+          show: true,
+          apiKey: 'sk-test',
+          baseUrl: 'https://example.com/v1',
+          platform: 'openai'
+        },
+        global: {
+          stubs: {
+            BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+            Icon: { template: '<span />' }
+          }
+        }
+      })
+
+      await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
+      await flushPromises()
+
+      const oversized = responseBytes > 1024 * 1024
+      const mode = wrapper.get('[data-testid="codex-model-catalog-mode"]')
+      expect((mode.element as HTMLSelectElement).value).toBe(oversized ? 'file' : 'remote')
+      expect((mode.get('option[value="remote"]').element as HTMLOptionElement).disabled).toBe(oversized)
+      const config = wrapper.findAll('pre code').map((code) => code.text())
+        .find((content) => content.includes('model_provider = "OpenAI"'))!
+      if (oversized) {
+        expect(config).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+        expect(config).not.toContain('model_catalog_url')
+        expect(wrapper.text()).toContain('keys.useKeyModal.codexModelCatalog.oversized')
+        await wrapper.findAll('button').find((button) =>
+          button.text().includes('keys.useKeyModal.codexModelCatalog.download')
+        )!.trigger('click')
+        const downloaded = saveAsMock.mock.calls[0]?.[0] as Blob
+        expect(JSON.parse(await readBlobAsText(downloaded))).toEqual(manifest)
+
+        await wrapper.setProps({ apiKey: 'sk-new-group' })
+        expect((mode.get('option[value="remote"]').element as HTMLOptionElement).disabled).toBe(false)
+        expect(wrapper.text()).not.toContain('keys.useKeyModal.codexModelCatalog.oversized')
+      } else {
+        expect(config).toContain('model_catalog_url = "https://example.com/v1/models"')
+        expect(config).not.toContain('model_catalog_json')
+      }
+    }
+  )
 })

@@ -6,6 +6,9 @@ const cancelOrder = vi.hoisted(() => vi.fn())
 const verifyOrder = vi.hoisted(() => vi.fn())
 const showError = vi.hoisted(() => vi.fn())
 const toCanvas = vi.hoisted(() => vi.fn())
+const copyToClipboard = vi.hoisted(() => vi.fn())
+
+vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copyToClipboard }) }))
 
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
@@ -67,10 +70,54 @@ describe('PaymentStatusPanel', () => {
     verifyOrder.mockReset()
     showError.mockReset()
     toCanvas.mockReset().mockResolvedValue(undefined)
+    copyToClipboard.mockReset()
   })
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('USDT 订单成功后区分精确实付与含赠金的 USD 到账额度', async () => {
+    pollOrderStatus.mockResolvedValue({
+      ...orderFactory('COMPLETED'),
+      payment_type: 'usdt_trc20', currency: 'USDT', payment_amount_exact: '1.44',
+      amount: 1.68, bonus_amount: 0.28, pay_amount: 1.43,
+    })
+    const wrapper = mount(PaymentStatusPanel, {
+      props: { orderId: 42, qrCode: '', expiresAt: '2099-01-01T12:30:00Z', paymentType: 'usdt_trc20', orderType: 'balance', currency: 'USDT' },
+      global: { stubs: { Icon: true } },
+    })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
+    expect(wrapper.text()).toContain('USDT 1.44')
+    expect(wrapper.text()).toContain('$1.68')
+    expect(wrapper.text()).toContain('payment.orders.bonusIncluded')
+    expect(wrapper.emitted('success')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it.each(['88.01', '88.000010'])('TRC20 实际金额 %s 与账单分开展示并原样复制，未确认不显示成功', async (amountExact) => {
+    const address = 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE'
+    pollOrderStatus.mockResolvedValue(orderFactory('PENDING'))
+    const wrapper = mount(PaymentStatusPanel, { props: { orderId: 42, qrCode: '忽略此二维码', expiresAt: '2099-01-01T12:30:00Z', paymentType: 'usdt_trc20', orderType: 'balance', paymentNetwork: 'TRC20', paymentAddress: address, paymentAmountExact: amountExact, payAmount: 88, currency: 'USDT' }, global: { stubs: { Icon: true } } })
+    await flushPromises()
+    expect(toCanvas).toHaveBeenCalledWith(expect.any(HTMLCanvasElement), address, expect.any(Object))
+    expect(wrapper.get('[data-test="trc20-exact-amount"]').text()).toBe(amountExact)
+    expect(wrapper.get('[data-test="trc20-bill-amount"]').text()).toBe('USDT 88.00')
+    await wrapper.get('[data-test="copy-trc20-amount"]').trigger('click')
+    expect(copyToClipboard).toHaveBeenLastCalledWith(amountExact)
+    await wrapper.get('[data-test="copy-trc20-address"]').trigger('click')
+    expect(copyToClipboard).toHaveBeenLastCalledWith(address)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(wrapper.emitted('success')).toBeUndefined()
+    expect(wrapper.text()).toContain('payment.crypto.waitingConfirmation')
+    pollOrderStatus.mockResolvedValue(orderFactory('EXPIRED'))
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(wrapper.find('[data-test="trc20-payment-details"]').exists()).toBe(false)
+    expect(wrapper.find('canvas').exists()).toBe(false)
+    expect(wrapper.text()).toContain('payment.crypto.expiredHint')
+    wrapper.unmount()
   })
 
   it('treats RECHARGING as a successful terminal state', async () => {
@@ -224,6 +271,34 @@ describe('PaymentStatusPanel', () => {
     wrapper.unmount()
     Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
     if (originalHidden) Object.defineProperty(document, 'hidden', originalHidden)
+  })
+
+  it('actively verifies a pending desktop Alipay order', async () => {
+    pollOrderStatus.mockResolvedValue(orderFactory('PENDING'))
+    verifyOrder.mockResolvedValue({ data: orderFactory('COMPLETED') })
+
+    const wrapper = mount(PaymentStatusPanel, {
+      props: {
+        orderId: 42,
+        amount: 88,
+        payAmount: 88,
+        qrCode: 'https://qr.alipay.com/desktop-order-42',
+        expiresAt: '2099-01-01T12:30:00Z',
+        paymentType: 'alipay',
+        orderType: 'balance',
+        outTradeNo: 'sub2_20260420abcd1234',
+      },
+      global: { stubs: { Icon: true } },
+    })
+
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
+
+    expect(verifyOrder).toHaveBeenCalledWith('sub2_20260420abcd1234')
+    expect(wrapper.emitted('success')).toHaveLength(1)
+
+    wrapper.unmount()
   })
 
   it('keeps the QR fallback hidden until the Alipay app launch times out', async () => {

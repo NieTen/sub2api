@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
@@ -111,6 +112,8 @@ var pendingOrderStatuses = []string{
 // Key matching is case-insensitive. Non-listed keys (e.g. appId, notifyUrl,
 // stripe publishableKey) are returned in plaintext by the admin GET API.
 var providerSensitiveConfigFields = map[string]map[string]struct{}{
+	payment.TypeOKPay:     {"token": {}},
+	"usdt_trc20":          {"apikey": {}},
 	payment.TypeEasyPay:   {"pkey": {}},
 	payment.TypeAlipay:    {"privatekey": {}, "publickey": {}, "alipaypublickey": {}},
 	payment.TypeWxpay:     {"privatekey": {}, "apiv3key": {}, "publickey": {}},
@@ -123,6 +126,8 @@ var providerSensitiveConfigFields = map[string]map[string]struct{}{
 // all provider identity fields that are snapshotted into orders or used by
 // webhook/refund verification.
 var providerPendingOrderProtectedConfigFields = map[string]map[string]struct{}{
+	payment.TypeOKPay:     {"token": {}, "id": {}, "apibase": {}},
+	"usdt_trc20":          {"walletaddress": {}, "apibase": {}},
 	payment.TypeEasyPay:   {"pkey": {}, "pid": {}},
 	payment.TypeAlipay:    {"privatekey": {}, "publickey": {}, "alipaypublickey": {}, "appid": {}},
 	payment.TypeWxpay:     {"privatekey": {}, "apiv3key": {}, "publickey": {}, "appid": {}, "mpappid": {}, "mchid": {}, "publickeyid": {}, "certserial": {}},
@@ -165,7 +170,11 @@ func (s *PaymentConfigService) countPendingOrders(ctx context.Context, providerI
 	return s.entClient.PaymentOrder.Query().
 		Where(
 			paymentorder.ProviderInstanceIDEQ(strconv.FormatInt(providerInstanceID, 10)),
-			paymentorder.StatusIn(pendingOrderStatuses...),
+			paymentorder.Or(
+				paymentorder.StatusIn(pendingOrderStatuses...),
+				// 链上确认宽限期内保留实例，避免刚过期付款因删除渠道而无法查询。
+				paymentorder.And(paymentorder.ProviderKeyEQ(payment.TypeUSDTTRC20), paymentorder.ExpiresAtGT(time.Now().Add(-30*time.Minute)), paymentorder.StatusIn(OrderStatusExpired, OrderStatusCancelled, OrderStatusFailed)),
+			),
 		).Count(ctx)
 }
 
@@ -178,12 +187,21 @@ func (s *PaymentConfigService) countPendingOrdersByPlan(ctx context.Context, pla
 }
 
 var validProviderKeys = map[string]bool{
+	payment.TypeOKPay: true, "usdt_trc20": true,
 	payment.TypeEasyPay: true, payment.TypeAlipay: true, payment.TypeWxpay: true, payment.TypeStripe: true, payment.TypeAirwallex: true,
 }
 
 func (s *PaymentConfigService) CreateProviderInstance(ctx context.Context, req CreateProviderInstanceRequest) (*dbent.PaymentProviderInstance, error) {
+	if providerDisablesRefund(req.ProviderKey) {
+		req.RefundEnabled = false
+		req.AllowUserRefund = false
+		req.PaymentMode = dedicatedUSDTMode(req.ProviderKey)
+	}
 	typesStr := joinTypes(req.SupportedTypes)
 	if err := validateProviderRequest(req.ProviderKey, req.Name, typesStr); err != nil {
+		return nil, err
+	}
+	if err := validatePaymentMethodIcon(req.ProviderKey, req.Config); err != nil {
 		return nil, err
 	}
 	if req.ProviderKey == payment.TypeEasyPay {
@@ -219,11 +237,26 @@ func validateProviderRequest(providerKey, name, supportedTypes string) error {
 	if !validProviderKeys[providerKey] {
 		return infraerrors.BadRequest("VALIDATION_ERROR", fmt.Sprintf("invalid provider key: %s", providerKey))
 	}
+	if err := validateDedicatedUSDTTypes(providerKey, supportedTypes); err != nil {
+		return err
+	}
 	// supported_types can be empty (provider accepts no payment types until configured)
 	return nil
 }
 
+func validateDedicatedUSDTTypes(providerKey, supportedTypes string) error {
+	if providerDisablesRefund(providerKey) {
+		for _, method := range splitTypes(supportedTypes) {
+			if method != providerKey {
+				return infraerrors.BadRequest("VALIDATION_ERROR", "USDT 渠道只能启用自身支付方式")
+			}
+		}
+	}
+	return nil
+}
+
 var easyPayCustomMethodCodePattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
+var easyPayUpstreamMethodCodePattern = regexp.MustCompile(`^[a-z0-9_.-]+$`)
 
 type easyPayCustomMethodConfig struct {
 	Type         string `json:"type"`
@@ -253,8 +286,8 @@ func validateEasyPayCustomMethods(config map[string]string, supportedTypes strin
 		if !easyPayCustomMethodCodePattern.MatchString(method.Type) {
 			return infraerrors.BadRequest("VALIDATION_ERROR", "customMethods type may only contain lowercase letters, digits, underscores, and hyphens")
 		}
-		if !easyPayCustomMethodCodePattern.MatchString(method.UpstreamType) {
-			return infraerrors.BadRequest("VALIDATION_ERROR", "customMethods upstreamType may only contain lowercase letters, digits, underscores, and hyphens")
+		if !easyPayUpstreamMethodCodePattern.MatchString(method.UpstreamType) {
+			return infraerrors.BadRequest("VALIDATION_ERROR", "customMethods upstreamType may only contain lowercase letters, digits, periods, underscores, and hyphens")
 		}
 		if easyPayCustomMethodTypeConflictsWithBuiltin(method.Type) {
 			return infraerrors.BadRequest("VALIDATION_ERROR", "customMethods type cannot start with alipay or wxpay")
@@ -312,6 +345,9 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 	if req.SupportedTypes != nil {
 		nextSupportedTypes = joinTypes(req.SupportedTypes)
 	}
+	if err := validateDedicatedUSDTTypes(current.ProviderKey, nextSupportedTypes); err != nil {
+		return nil, err
+	}
 	if err := s.validateVisibleMethodEnablementConflicts(ctx, id, current.ProviderKey, nextSupportedTypes, nextEnabled); err != nil {
 		return nil, err
 	}
@@ -352,6 +388,9 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 		if err != nil {
 			return nil, fmt.Errorf("decrypt existing config: %w", err)
 		}
+	}
+	if err := validatePaymentMethodIcon(current.ProviderKey, configToValidate); err != nil {
+		return nil, err
 	}
 	if current.ProviderKey == payment.TypeEasyPay {
 		if err := validateEasyPayCustomMethods(configToValidate, nextSupportedTypes); err != nil {
@@ -446,7 +485,22 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 	if req.PaymentMode != nil {
 		u.SetPaymentMode(*req.PaymentMode)
 	}
+	if providerDisablesRefund(current.ProviderKey) {
+		u.SetRefundEnabled(false).SetAllowUserRefund(false).SetPaymentMode(dedicatedUSDTMode(current.ProviderKey))
+	}
 	return u.Save(ctx)
+}
+
+// 两种 USDT 渠道没有可用的原路退款接口，不允许通过配置开启自动退款。
+func providerDisablesRefund(providerKey string) bool {
+	return providerKey == payment.TypeOKPay || providerKey == "usdt_trc20"
+}
+
+func dedicatedUSDTMode(providerKey string) string {
+	if providerKey == payment.TypeOKPay {
+		return "redirect"
+	}
+	return "qrcode"
 }
 
 // GetUserRefundEligibleInstanceIDs returns provider instance IDs that allow user refund.
@@ -479,6 +533,15 @@ func (s *PaymentConfigService) mergeConfig(ctx context.Context, id int64, newCon
 		existing = map[string]string{}
 	}
 	for k, v := range newConfig {
+		// TRC20 的查询密钥可选：省略字段保留原值，显式空值切换到公共查询。
+		if inst.ProviderKey == payment.TypeUSDTTRC20 && strings.EqualFold(k, "apiKey") && v == "" {
+			for existingKey := range existing {
+				if strings.EqualFold(existingKey, "apiKey") {
+					delete(existing, existingKey)
+				}
+			}
+			continue
+		}
 		// Preserve existing secrets when the client submits an empty value
 		// (admin UI omits the value to indicate "leave unchanged").
 		if v == "" && isSensitiveProviderConfigField(inst.ProviderKey, k) {

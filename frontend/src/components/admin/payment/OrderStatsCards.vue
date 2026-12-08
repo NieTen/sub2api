@@ -1,5 +1,5 @@
 <template>
-  <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
     <!-- Today Revenue -->
     <div class="card p-4">
       <div class="flex items-center gap-3">
@@ -68,6 +68,7 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import { formatPaymentAmount } from '@/components/payment/currency'
 import Icon from '@/components/icons/Icon.vue'
 import type { CurrencyAmounts, DashboardStats } from '@/types/payment'
 
@@ -82,6 +83,6 @@ function sortedAmounts(amounts: CurrencyAmounts): [string, number][] {
 }
 
 function formatMoney(currency: string, amount: number): string {
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount)
+  return formatPaymentAmount(amount, currency)
 }
 </script>

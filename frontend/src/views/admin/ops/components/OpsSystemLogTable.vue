@@ -2,14 +2,17 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
+import LogRetentionSelect from './LogRetentionSelect.vue'
 import { opsAPI, type OpsRuntimeLogConfig, type OpsSystemLog, type OpsSystemLogSinkHealth } from '@/api/admin/ops'
 import Pagination from '@/components/common/Pagination.vue'
 import Select from '@/components/common/Select.vue'
 import { useAppStore } from '@/stores'
 import { extractApiErrorMessage } from '@/utils/apiError'
+import { useClipboard } from '@/composables/useClipboard'
 
 const appStore = useAppStore()
 const { t } = useI18n()
+const { copyToClipboard } = useClipboard()
 
 // 与 DataTable 一致：< 768px 切换为卡片视图，避免宽表在移动端被截断。
 const isDesktopViewport = useMediaQuery('(min-width: 768px)')
@@ -38,15 +41,18 @@ const health = ref<OpsSystemLogSinkHealth>({
 })
 
 const runtimeLoading = ref(false)
+const runtimeConfigLoaded = ref(false)
 const runtimeSaving = ref(false)
 const runtimeConfig = reactive<OpsRuntimeLogConfig>({
   level: 'info',
+  persist_access_logs: false,
   enable_sampling: false,
   sampling_initial: 100,
   sampling_thereafter: 100,
   caller: true,
   stacktrace_level: 'error',
-  retention_days: 30
+  retention_days: 30,
+  request_retention_days: 90
 })
 
 const filters = reactive({
@@ -121,9 +127,79 @@ const getExtraString = (extra: Record<string, any> | undefined, key: string) => 
   return ''
 }
 
+const isOKPayDebugLog = (row: OpsSystemLog) => row.component === 'payment.okpay' && row.message === 'OKPay debug'
+const okpayRequestFieldNames = new Set([
+  'amount', 'callback_url', 'coin', 'id', 'name', 'nonce', 'return_url', 'sign', 'status', 'timestamp', 'unique_id'
+])
+const okpayURLValidationReasons = new Set([
+  '', 'parse_error', 'scheme_not_https', 'missing_host', 'userinfo_not_allowed', 'control_characters'
+])
+
+const asLogObject = (value: unknown): Record<string, unknown> => (
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+)
+
+// 逐层筛选诊断契约字段，未知字段和嵌套对象不能随日志进入展示或剪贴板。
+const pickLogScalars = (value: unknown, keys: string[]): Record<string, unknown> => {
+  const source = asLogObject(value)
+  const result: Record<string, unknown> = {}
+  for (const key of keys) {
+    const item = source[key]
+    if (typeof item === 'string' || typeof item === 'boolean' || (typeof item === 'number' && Number.isFinite(item))) {
+      result[key] = item
+    }
+  }
+  return result
+}
+
+const formatOKPayDebugDetail = (row: OpsSystemLog) => {
+  if (!isOKPayDebugLog(row)) return ''
+  const extra = asLogObject(row.extra)
+  const detail: Record<string, unknown> = {
+    ...pickLogScalars(row, ['created_at', 'request_id']),
+    component: row.component,
+    ...pickLogScalars(extra, [
+      'provider', 'instance_id', 'operation', 'signature_algorithm', 'transport',
+      'http_status', 'duration_ms', 'result', 'request_sent', 'response_bytes',
+      'upstream_status', 'business_code', 'stage', 'validation_field', 'validation_reason', 'validation_message'
+    ])
+  }
+  const requestSource = asLogObject(extra.request)
+  const request = pickLogScalars(requestSource, [
+    'field_count', 'amount', 'coin', 'status', 'timestamp', 'name_bytes', 'name_runes',
+    'unique_id_bytes', 'nonce_bytes', 'sign_bytes'
+  ])
+  if (Array.isArray(requestSource.fields)) {
+    request.fields = requestSource.fields.filter(field => typeof field === 'string' && okpayRequestFieldNames.has(field))
+  }
+  for (const key of ['return_url', 'callback_url']) {
+    const url = asLogObject(requestSource[key])
+    const summary = pickLogScalars(url, ['present', 'bytes', 'https', 'host', 'path_bytes', 'query_bytes', 'query_params'])
+    for (const flag of ['valid', 'has_userinfo', 'has_control_chars']) {
+      if (typeof url[flag] === 'boolean') summary[flag] = url[flag]
+    }
+    if (typeof url.scheme === 'string' && ['http', 'https', 'relative', 'other'].includes(url.scheme)) summary.scheme = url.scheme
+    if (typeof url.source === 'string' && ['request', 'provider_config', 'empty'].includes(url.source)) summary.source = url.source
+    if (typeof url.validation_reason === 'string' && okpayURLValidationReasons.has(url.validation_reason)) summary.validation_reason = url.validation_reason
+    if (Object.keys(summary).length) request[key] = summary
+  }
+  if (Object.keys(request).length) detail.request = request
+  const messages = asLogObject(extra.upstream_messages)
+  const safeMessages: Record<string, string> = {}
+  for (const key of ['msg', 'message']) {
+    if (typeof messages[key] === 'string') safeMessages[key] = messages[key]
+  }
+  if (Object.keys(safeMessages).length) detail.upstream_messages = safeMessages
+  return JSON.stringify(detail, null, 2)
+}
+
+const okpayDebugDetails = computed(() => new Map(logs.value.map(row => [row.id, formatOKPayDebugDetail(row)])))
+
 const formatSystemLogDetail = (row: OpsSystemLog) => {
   const parts: string[] = []
   const msg = String(row.message || '').trim()
+  // OKPay 诊断只使用专用白名单详情，不读取通用日志里的任意错误文本。
+  if (isOKPayDebugLog(row)) return row.request_id ? `${msg}  req=${row.request_id}` : msg
   if (msg) parts.push(msg)
 
   const extra = row.extra || {}
@@ -228,33 +304,46 @@ const fetchHealth = async () => {
 
 const loadRuntimeConfig = async () => {
   runtimeLoading.value = true
+  runtimeConfigLoaded.value = false
   try {
     const cfg = await opsAPI.getRuntimeLogConfig()
     runtimeConfig.level = cfg.level
+    runtimeConfig.persist_access_logs = cfg.persist_access_logs
     runtimeConfig.enable_sampling = cfg.enable_sampling
     runtimeConfig.sampling_initial = cfg.sampling_initial
     runtimeConfig.sampling_thereafter = cfg.sampling_thereafter
     runtimeConfig.caller = cfg.caller
     runtimeConfig.stacktrace_level = cfg.stacktrace_level
     runtimeConfig.retention_days = cfg.retention_days
+    runtimeConfig.request_retention_days = cfg.request_retention_days ?? 90
+    runtimeConfigLoaded.value = true
   } catch (err: any) {
     console.error('[OpsSystemLogTable] Failed to load runtime log config', err)
+    appStore.showError(t('admin.ops.systemLogs.runtimeConfigLoadFailed'))
   } finally {
     runtimeLoading.value = false
   }
 }
 
 const saveRuntimeConfig = async () => {
+  if (!runtimeConfigLoaded.value || runtimeLoading.value) return
+  if (!Number.isInteger(runtimeConfig.retention_days) || runtimeConfig.retention_days < 1 || runtimeConfig.retention_days > 3650 ||
+      !Number.isInteger(runtimeConfig.request_retention_days) || runtimeConfig.request_retention_days < 0 || runtimeConfig.request_retention_days > 3650) {
+    appStore.showError(t('admin.ops.systemLogs.retentionDaysInvalid'))
+    return
+  }
   runtimeSaving.value = true
   try {
     const saved = await opsAPI.updateRuntimeLogConfig({ ...runtimeConfig })
     runtimeConfig.level = saved.level
+    runtimeConfig.persist_access_logs = saved.persist_access_logs
     runtimeConfig.enable_sampling = saved.enable_sampling
     runtimeConfig.sampling_initial = saved.sampling_initial
     runtimeConfig.sampling_thereafter = saved.sampling_thereafter
     runtimeConfig.caller = saved.caller
     runtimeConfig.stacktrace_level = saved.stacktrace_level
     runtimeConfig.retention_days = saved.retention_days
+    runtimeConfig.request_retention_days = saved.request_retention_days ?? 90
     appStore.showSuccess(t('admin.ops.systemLogs.runtimeConfigActive'))
   } catch (err: any) {
     console.error('[OpsSystemLogTable] Failed to save runtime log config', err)
@@ -272,12 +361,14 @@ const resetRuntimeConfig = async () => {
   try {
     const saved = await opsAPI.resetRuntimeLogConfig()
     runtimeConfig.level = saved.level
+    runtimeConfig.persist_access_logs = saved.persist_access_logs
     runtimeConfig.enable_sampling = saved.enable_sampling
     runtimeConfig.sampling_initial = saved.sampling_initial
     runtimeConfig.sampling_thereafter = saved.sampling_thereafter
     runtimeConfig.caller = saved.caller
     runtimeConfig.stacktrace_level = saved.stacktrace_level
     runtimeConfig.retention_days = saved.retention_days
+    runtimeConfig.request_retention_days = saved.request_retention_days ?? 90
     appStore.showSuccess(t('admin.ops.systemLogs.runtimeConfigReset'))
     await fetchHealth()
   } catch (err: any) {
@@ -418,7 +509,13 @@ onMounted(async () => {
         </label>
         <label class="text-xs text-gray-600 dark:text-gray-300">
           {{ t('admin.ops.systemLogs.retentionDays') }}
-          <input v-model.number="runtimeConfig.retention_days" type="number" min="1" max="3650" class="input mt-1" />
+          <LogRetentionSelect v-model="runtimeConfig.retention_days" :label="t('admin.ops.systemLogs.retentionDays')" class="mt-1" />
+          <span class="mt-1 block text-[11px] text-gray-500 dark:text-gray-400">{{ t('admin.ops.systemLogs.retentionDaysHint') }}</span>
+        </label>
+        <label class="text-xs text-gray-600 dark:text-gray-300">
+          {{ t('admin.ops.systemLogs.requestRetentionDays') }}
+          <LogRetentionSelect v-model="runtimeConfig.request_retention_days" :label="t('admin.ops.systemLogs.requestRetentionDays')" allow-forever class="mt-1" />
+          <span class="mt-1 block text-[11px] text-gray-500 dark:text-gray-400">{{ t('admin.ops.systemLogs.requestRetentionDaysHint') }}</span>
         </label>
         <div class="md:col-span-2 xl:col-span-6">
           <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
@@ -431,9 +528,13 @@ onMounted(async () => {
                 <input v-model="runtimeConfig.enable_sampling" type="checkbox" />
                 {{ t('admin.ops.systemLogs.sampling') }}
               </label>
+              <label class="inline-flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+                <input v-model="runtimeConfig.persist_access_logs" type="checkbox" />
+                {{ t('admin.ops.systemLogs.persistAccessLogs') }}
+              </label>
             </div>
             <div class="flex flex-wrap items-center gap-2 lg:justify-end">
-              <button type="button" class="btn btn-primary btn-sm" :disabled="runtimeSaving" @click="saveRuntimeConfig">
+              <button type="button" class="btn btn-primary btn-sm" :disabled="runtimeSaving || runtimeLoading || !runtimeConfigLoaded" @click="saveRuntimeConfig">
                 {{ runtimeSaving ? t('common.saving') : t('admin.ops.systemLogs.saveAndApply') }}
               </button>
               <button type="button" class="btn btn-secondary btn-sm" :disabled="runtimeSaving" @click="resetRuntimeConfig">
@@ -443,6 +544,7 @@ onMounted(async () => {
           </div>
         </div>
       </div>
+      <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.ops.systemLogs.persistAccessLogsHint') }}</p>
       <p v-if="health.last_error" class="mt-2 text-xs text-red-600 dark:text-red-400">{{ t('admin.ops.systemLogs.latestWriteError') }} {{ health.last_error }}</p>
     </div>
 
@@ -529,6 +631,13 @@ onMounted(async () => {
           <div class="whitespace-normal break-all text-xs text-gray-700 dark:text-gray-300">
             {{ formatSystemLogDetail(row) }}
           </div>
+          <details v-if="okpayDebugDetails.get(row.id)" class="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-dark-600 dark:bg-dark-800" data-testid="okpay-debug-details">
+            <summary class="cursor-pointer text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('admin.ops.systemLogs.okpayDebugDetails') }}</summary>
+            <div class="mt-2 flex justify-end">
+              <button type="button" class="btn btn-secondary btn-sm" @click="copyToClipboard(okpayDebugDetails.get(row.id) || '')">{{ t('common.copy') }}</button>
+            </div>
+            <pre class="mt-2 max-h-[320px] overflow-auto whitespace-pre-wrap break-all rounded-xl border border-gray-200 bg-white p-3 text-xs text-gray-800 dark:border-dark-700 dark:bg-dark-900 dark:text-gray-100"><code>{{ okpayDebugDetails.get(row.id) }}</code></pre>
+          </details>
         </div>
       </div>
       <div v-else class="overflow-auto">
@@ -554,6 +663,13 @@ onMounted(async () => {
               </td>
               <td class="px-3 py-2 text-xs text-gray-700 dark:text-gray-300 whitespace-normal break-all">
                 {{ formatSystemLogDetail(row) }}
+                <details v-if="okpayDebugDetails.get(row.id)" class="mt-2 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-dark-600 dark:bg-dark-800" data-testid="okpay-debug-details">
+                  <summary class="cursor-pointer text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('admin.ops.systemLogs.okpayDebugDetails') }}</summary>
+                  <div class="mt-2 flex justify-end">
+                    <button type="button" class="btn btn-secondary btn-sm" @click="copyToClipboard(okpayDebugDetails.get(row.id) || '')">{{ t('common.copy') }}</button>
+                  </div>
+                  <pre class="mt-2 max-h-[320px] overflow-auto whitespace-pre-wrap break-all rounded-xl border border-gray-200 bg-white p-3 text-xs text-gray-800 dark:border-dark-700 dark:bg-dark-900 dark:text-gray-100"><code>{{ okpayDebugDetails.get(row.id) }}</code></pre>
+                </details>
               </td>
             </tr>
           </tbody>

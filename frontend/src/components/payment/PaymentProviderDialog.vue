@@ -7,13 +7,13 @@
   >
     <form id="provider-form" @submit.prevent="handleSave" class="space-y-4">
       <!-- Name + Key -->
-      <div class="grid grid-cols-2 gap-4">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label class="input-label">
             {{ t('admin.settings.payment.providerName') }}
             <span class="text-red-500">*</span>
           </label>
-          <input v-model="form.name" type="text" class="input" required />
+          <input v-model="form.name" type="text" class="input" :aria-label="t('admin.settings.payment.providerName')" required />
         </div>
         <div>
           <label class="input-label">
@@ -22,6 +22,7 @@
           </label>
           <Select
             v-model="form.provider_key"
+            :aria-label="t('admin.settings.payment.providerKey')"
             :options="(!!editing ? allKeyOptions : enabledKeyOptions) as SelectOption[]"
             :disabled="!!editing"
             @change="onKeyChange"
@@ -32,8 +33,8 @@
       <!-- Toggles + Payment mode + Supported types (single row) -->
       <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
         <ToggleSwitch :label="t('common.enabled')" :checked="form.enabled" @toggle="form.enabled = !form.enabled" />
-        <ToggleSwitch :label="t('admin.settings.payment.refundEnabled')" :checked="form.refund_enabled" @toggle="form.refund_enabled = !form.refund_enabled; if (!form.refund_enabled) form.allow_user_refund = false" />
-        <ToggleSwitch v-if="form.refund_enabled" :label="t('admin.settings.payment.allowUserRefund')" :checked="form.allow_user_refund" @toggle="form.allow_user_refund = !form.allow_user_refund" />
+        <ToggleSwitch v-if="supportsRefund" :label="t('admin.settings.payment.refundEnabled')" :checked="form.refund_enabled" @toggle="form.refund_enabled = !form.refund_enabled; if (!form.refund_enabled) form.allow_user_refund = false" />
+        <ToggleSwitch v-if="supportsRefund && form.refund_enabled" :label="t('admin.settings.payment.allowUserRefund')" :checked="form.allow_user_refund" @toggle="form.allow_user_refund = !form.allow_user_refund" />
         <div v-if="supportsPaymentMode" class="flex items-center gap-2">
           <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.paymentMode') }}</span>
           <div class="flex gap-1.5">
@@ -70,8 +71,10 @@
         </div>
       </div>
 
+      <p v-if="form.provider_key === 'okpay' || form.provider_key === 'usdt_trc20'" class="rounded-lg bg-teal-50 p-3 text-sm leading-6 text-teal-900 dark:bg-teal-950/30 dark:text-teal-200">{{ t(form.provider_key === 'okpay' ? 'admin.settings.payment.okpayPaymentHint' : 'admin.settings.payment.trc20PaymentHint') }}</p>
+
       <div v-if="form.provider_key === 'easypay'" class="space-y-3 rounded-lg border border-gray-100 p-3 dark:border-dark-700">
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h5 class="text-sm font-medium text-gray-900 dark:text-white">
               {{ t('admin.settings.payment.easypayCustomMethods') }}
@@ -88,19 +91,19 @@
           <div
             v-for="(method, index) in easyPayCustomMethods"
             :key="index"
-            class="grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2"
+            class="grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
           >
             <div>
               <label class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.customMethodType') }}</label>
-              <input v-model="method.type" type="text" class="input mt-0.5" placeholder="credit_card" />
+              <input v-model="method.type" type="text" class="input mt-0.5" :aria-label="t('admin.settings.payment.customMethodType')" placeholder="credit_card" />
             </div>
             <div>
               <label class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.customMethodUpstreamType') }}</label>
-              <input v-model="method.upstreamType" type="text" class="input mt-0.5" placeholder="credit_card" />
+              <input v-model="method.upstreamType" type="text" class="input mt-0.5" :aria-label="t('admin.settings.payment.customMethodUpstreamType')" placeholder="credit_card" />
             </div>
             <div>
               <label class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.customMethodDisplayName') }}</label>
-              <input v-model="method.displayName" type="text" class="input mt-0.5" :placeholder="t('admin.settings.payment.customMethodDisplayNamePlaceholder')" />
+              <input v-model="method.displayName" type="text" class="input mt-0.5" :aria-label="t('admin.settings.payment.customMethodDisplayName')" :placeholder="t('admin.settings.payment.customMethodDisplayNamePlaceholder')" />
             </div>
             <button
               type="button"
@@ -162,6 +165,9 @@
             <textarea
               v-if="field.sensitive && field.key.toLowerCase().includes('key') && field.key !== 'pkey'"
               v-model="config[field.key]"
+              :name="'provider-' + field.key"
+              :aria-label="field.label"
+              :disabled="form.provider_key === 'usdt_trc20' && field.key === 'apiKey' && clearTrc20ApiKey"
               rows="3"
               class="input font-mono text-xs"
               autocomplete="new-password"
@@ -175,6 +181,8 @@
               <input
                 :type="visibleFields[field.key] ? 'text' : 'password'"
                 v-model="config[field.key]"
+                :name="'provider-' + field.key"
+                :aria-label="field.label"
                 class="input pr-10"
                 autocomplete="new-password"
                 data-1p-ignore
@@ -185,8 +193,10 @@
               />
               <button
                 type="button"
+                :aria-label="`${t(visibleFields[field.key] ? 'keys.quickSetup.hideSecrets' : 'keys.quickSetup.showSecrets')} · ${field.label}`"
+                :aria-pressed="!!visibleFields[field.key]"
                 @click="visibleFields[field.key] = !visibleFields[field.key]"
-                class="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                class="absolute inset-y-0 right-0 flex min-w-11 items-center justify-center rounded-r-xl text-gray-500 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-gray-400 dark:hover:text-gray-200"
               >
                 <svg v-if="visibleFields[field.key]" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.878 9.878L3 3m6.878 6.878L21 21" /></svg>
                 <svg v-else class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
@@ -195,6 +205,8 @@
             <Select
               v-else-if="field.options?.length"
               v-model="config[field.key]"
+              :name="'provider-' + field.key"
+              :aria-label="field.label"
               :options="field.options"
               :searchable="field.options.length > 5"
             />
@@ -202,12 +214,21 @@
               v-else
               type="text"
               v-model="config[field.key]"
+              :name="'provider-' + field.key"
+              :aria-label="field.label"
               class="input"
               :placeholder="field.defaultValue || ''"
             />
             <p v-if="field.hintKey" class="mt-1 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
               {{ t(field.hintKey) }}
             </p>
+            <div v-if="editing && form.provider_key === 'usdt_trc20' && field.key === 'apiKey'" class="mt-2 space-y-1">
+              <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <input v-model="clearTrc20ApiKey" name="clear-trc20-api-key" type="checkbox" class="rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-600" />
+                <span>{{ t('admin.settings.payment.trc20ClearApiKey') }}</span>
+              </label>
+              <p class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.trc20ClearApiKeyHint') }}</p>
+            </div>
           </div>
         </div>
 
@@ -215,17 +236,20 @@
         <div v-if="callbackPaths" class="mt-4 space-y-3">
           <div v-if="callbackPaths.notifyUrl">
             <label class="input-label">{{ t('admin.settings.payment.field_notifyUrl') }} <span class="text-red-500">*</span></label>
-            <div class="flex">
-              <input v-model="notifyBaseUrl" type="text" class="input min-w-0 flex-1 !rounded-r-none !border-r-0" :placeholder="defaultBaseUrl" />
-              <span class="inline-flex items-center whitespace-nowrap rounded-r-lg border border-gray-300 bg-gray-50 px-3 text-xs text-gray-500 dark:border-dark-600 dark:bg-dark-700 dark:text-gray-400">{{ callbackPaths.notifyUrl }}</span>
+            <div class="flex flex-col sm:flex-row">
+              <input v-model="notifyBaseUrl" name="provider-notify-base" type="text" class="input min-w-0 flex-1 !rounded-b-none !border-b-0 sm:!rounded-bl-xl sm:!rounded-r-none sm:!border-b sm:!border-r-0" :aria-label="t('admin.settings.payment.field_notifyUrl')" :placeholder="defaultBaseUrl" />
+              <span class="inline-flex items-center break-all rounded-b-lg border border-gray-300 bg-gray-50 px-3 py-2 text-xs text-gray-500 sm:rounded-bl-none sm:rounded-r-lg dark:border-dark-600 dark:bg-dark-700 dark:text-gray-400">{{ callbackPaths.notifyUrl }}</span>
             </div>
           </div>
           <div v-if="callbackPaths.returnUrl">
             <label class="input-label">{{ t('admin.settings.payment.field_returnUrl') }} <span class="text-red-500">*</span></label>
-            <div class="flex">
-              <input v-model="returnBaseUrl" type="text" class="input min-w-0 flex-1 !rounded-r-none !border-r-0" :placeholder="defaultBaseUrl" />
-              <span class="inline-flex items-center whitespace-nowrap rounded-r-lg border border-gray-300 bg-gray-50 px-3 text-xs text-gray-500 dark:border-dark-600 dark:bg-dark-700 dark:text-gray-400">{{ callbackPaths.returnUrl }}</span>
+            <div class="flex flex-col sm:flex-row">
+              <input v-model="returnBaseUrl" name="provider-return-base" type="text" class="input min-w-0 flex-1 !rounded-b-none !border-b-0 sm:!rounded-bl-xl sm:!rounded-r-none sm:!border-b sm:!border-r-0" :aria-label="t('admin.settings.payment.field_returnUrl')" :placeholder="defaultBaseUrl" />
+              <span class="inline-flex items-center break-all rounded-b-lg border border-gray-300 bg-gray-50 px-3 py-2 text-xs text-gray-500 sm:rounded-bl-none sm:rounded-r-lg dark:border-dark-600 dark:bg-dark-700 dark:text-gray-400">{{ callbackPaths.returnUrl }}</span>
             </div>
+            <p v-if="form.provider_key === 'okpay'" class="mt-1 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+              {{ t('admin.settings.payment.okpayReturnUrlPriorityHint') }}
+            </p>
           </div>
         </div>
 
@@ -245,7 +269,7 @@
 
       <!-- Per-type limits (collapsible) -->
       <div v-if="limitableTypes.length" class="border-t border-gray-200 pt-4 dark:border-dark-700">
-        <button type="button" @click="limitsExpanded = !limitsExpanded" class="flex w-full items-center justify-between">
+        <button type="button" @click="limitsExpanded = !limitsExpanded" :aria-expanded="limitsExpanded" class="flex min-h-11 w-full items-center justify-between rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
           <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
             {{ t('admin.settings.payment.limitsTitle') }}
           </h4>
@@ -258,12 +282,13 @@
             class="rounded-lg border border-gray-100 p-3 dark:border-dark-700"
           >
             <p class="mb-2 text-xs font-medium text-gray-700 dark:text-gray-300">{{ lt.label }}</p>
-            <div class="grid grid-cols-3 gap-3">
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.limitSingleMin') }}</label>
                 <input
                   type="number"
                   :value="getLimitVal(lt.value, 'singleMin')"
+                  :aria-label="`${lt.label} · ${t('admin.settings.payment.limitSingleMin')}`"
                   @input="setLimitVal(lt.value, 'singleMin', ($event.target as HTMLInputElement).value)"
                   class="input mt-0.5" min="1" step="0.01" :placeholder="limitPlaceholder(lt.value)"
                 />
@@ -273,6 +298,7 @@
                 <input
                   type="number"
                   :value="getLimitVal(lt.value, 'singleMax')"
+                  :aria-label="`${lt.label} · ${t('admin.settings.payment.limitSingleMax')}`"
                   @input="setLimitVal(lt.value, 'singleMax', ($event.target as HTMLInputElement).value)"
                   class="input mt-0.5" min="1" step="0.01" :placeholder="limitPlaceholder(lt.value)"
                 />
@@ -282,6 +308,7 @@
                 <input
                   type="number"
                   :value="getLimitVal(lt.value, 'dailyLimit')"
+                  :aria-label="`${lt.label} · ${t('admin.settings.payment.limitDaily')}`"
                   @input="setLimitVal(lt.value, 'dailyLimit', ($event.target as HTMLInputElement).value)"
                   class="input mt-0.5" min="1" step="0.01" :placeholder="limitPlaceholder(lt.value)"
                 />
@@ -312,6 +339,7 @@ import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import Select from '@/components/common/Select.vue'
 import type { SelectOption } from '@/components/common/Select.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
+import { normalizePaymentMethodIconUrl } from './paymentMethodIcon'
 import type { ProviderInstance } from '@/types/payment'
 import type { EasyPayCustomMethod, TypeOption } from './providerConfig'
 import {
@@ -327,24 +355,29 @@ import {
   extractBaseUrl,
   parseEasyPayCustomMethods,
   serializeEasyPayCustomMethods,
+  providerSupportsRefund,
 } from './providerConfig'
 
 /** Default payment_mode per provider key — "" means "no preference, use
  * provider's built-in default behavior". */
 function defaultPaymentMode(providerKey: string): string {
   if (providerKey === 'easypay') return PAYMENT_MODE_QRCODE
+  if (providerKey === 'okpay') return PAYMENT_MODE_REDIRECT
+  if (providerKey === 'usdt_trc20') return PAYMENT_MODE_QRCODE
   return ''
 }
 
 /** Provider keys whose admin UI exposes a payment_mode selector.
  * Other providers always send payment_mode = ''. */
 function providerSupportsPaymentMode(providerKey: string): boolean {
-  return providerKey === 'easypay' || providerKey === 'alipay'
+  return ['easypay', 'alipay', 'okpay', 'usdt_trc20'].includes(providerKey)
 }
 
 /** Allowed payment_mode values per provider. Used to coerce DB values
  * from a different provider (or stale data) back to the default. */
 function isValidPaymentMode(providerKey: string, mode: string): boolean {
+  if (providerKey === 'okpay') return mode === PAYMENT_MODE_REDIRECT
+  if (providerKey === 'usdt_trc20') return mode === PAYMENT_MODE_QRCODE
   if (providerKey === 'easypay') {
     return mode === PAYMENT_MODE_QRCODE || mode === PAYMENT_MODE_POPUP
   }
@@ -411,6 +444,7 @@ const returnBaseUrl = ref('')
 const limitsExpanded = ref(false)
 const visibleFields = reactive<Record<string, boolean>>({})
 const easyPayCustomMethods = reactive<EasyPayCustomMethod[]>([])
+const clearTrc20ApiKey = ref(false)
 
 // --- Computed ---
 const defaultBaseUrl = typeof window !== 'undefined' ? window.location.origin : ''
@@ -432,8 +466,15 @@ const providerWebhookHint = computed(() =>
 const callbackPaths = computed(() => PROVIDER_CALLBACK_PATHS[form.provider_key] || null)
 
 const supportsPaymentMode = computed(() => providerSupportsPaymentMode(form.provider_key))
+const supportsRefund = computed(() => providerSupportsRefund(form.provider_key))
 
 const paymentModeOptions = computed(() => {
+  if (form.provider_key === 'okpay') {
+    return [{ value: PAYMENT_MODE_REDIRECT, label: t('admin.settings.payment.modeRedirect') }]
+  }
+  if (form.provider_key === 'usdt_trc20') {
+    return [{ value: PAYMENT_MODE_QRCODE, label: t('admin.settings.payment.modeQRCode') }]
+  }
   if (form.provider_key === 'alipay') {
     // For Alipay official: "" = default (precreate → page.pay fallback);
     // "redirect" = always open the Alipay checkout page in a new tab.
@@ -473,6 +514,7 @@ const resolvedFields = computed(() => {
   return fields.map(f => ({
     ...f,
     label: f.label || t(`admin.settings.payment.field_${f.key}`),
+    options: f.options?.map(option => ({ ...option, label: option.labelKey ? t(option.labelKey) : option.label })),
   }))
 })
 
@@ -593,6 +635,11 @@ function onKeyChange() {
   form.payment_mode = defaultPaymentMode(form.provider_key)
   clearConfig()
   applyDefaults()
+  if (!supportsRefund.value) {
+    form.refund_enabled = false
+    form.allow_user_refund = false
+    if (form.provider_key === 'usdt_trc20') config.apiBase = 'https://api.trongrid.io'
+  }
 }
 
 function clearConfig() {
@@ -603,12 +650,14 @@ function clearConfig() {
   returnBaseUrl.value = ''
   limitsExpanded.value = false
   easyPayCustomMethods.splice(0, easyPayCustomMethods.length)
+  clearTrc20ApiKey.value = false
 }
 
 function applyDefaults() {
   for (const f of PROVIDER_CONFIG_FIELDS[form.provider_key] || []) {
     if (f.defaultValue && !config[f.key]) config[f.key] = f.defaultValue
   }
+  if (form.provider_key === 'usdt_trc20') config.apiBase = 'https://api.trongrid.io'
 }
 
 function getLimitVal(paymentType: string, field: string): string {
@@ -654,11 +703,53 @@ function serializeLimits(): string {
   return Object.keys(result).length > 0 ? JSON.stringify(result) : ''
 }
 
+function isValidOKPayCallbackBase(value: string): boolean {
+  // URL 构造器会容忍部分控制字符和反斜杠，先拒绝这些会改变实际地址的输入。
+  if ([...value].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) || value.includes('\\')) return false
+  const base = value.trim() || defaultBaseUrl
+  if (!/^https:\/\//i.test(base) || base.includes('?') || base.includes('#') || /%(?![0-9a-f]{2})/i.test(base)) return false
+  const authority = base.slice(base.indexOf('://') + 3).split('/')[0]
+  if (!authority || authority.includes('@')) return false
+  try {
+    const url = new URL(base)
+    return url.protocol === 'https:' && !!url.hostname && !url.username && !url.password
+  } catch {
+    return false
+  }
+}
+
 function handleSave() {
   // Validate required fields
   if (!form.name.trim()) {
     emitValidationError(t('admin.settings.payment.validationNameRequired'))
     return
+  }
+  if (form.provider_key === 'okpay' && config.iconUrl?.trim()) {
+    const iconUrl = normalizePaymentMethodIconUrl(config.iconUrl)
+    if (!iconUrl) {
+      emitValidationError(t('admin.settings.payment.validationOkpayIconUrl'))
+      return
+    }
+    config.iconUrl = iconUrl
+  }
+  if (form.provider_key === 'okpay' || form.provider_key === 'usdt_trc20') {
+    // 两个 USDT 通道固定各自的付款模式，并排除沿用旧配置启用自动退款的情况。
+    form.supported_types = [form.provider_key]
+    form.payment_mode = defaultPaymentMode(form.provider_key)
+    form.refund_enabled = false
+    form.allow_user_refund = false
+    try {
+      const apiBase = new URL((config.apiBase || '').trim())
+      if (apiBase.protocol !== 'https:' || apiBase.username || apiBase.password || apiBase.search || apiBase.hash) throw new Error('invalid')
+      config.apiBase = apiBase.toString().replace(/\/+$/, '')
+    } catch {
+      emitValidationError(t('admin.settings.payment.validationCryptoApiBase'))
+      return
+    }
+    if (form.provider_key === 'usdt_trc20' && !/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test((config.walletAddress || '').trim())) {
+      emitValidationError(t('admin.settings.payment.validationTrc20Address'))
+      return
+    }
   }
   if (form.provider_key === 'easypay') {
     const validationError = validateEasyPayCustomMethods()
@@ -700,13 +791,27 @@ function handleSave() {
   if (form.provider_key === 'easypay') {
     filteredConfig.customMethods = serializeEasyPayCustomMethods(normalizedEasyPayCustomMethods())
   }
+  if (props.editing && form.provider_key === 'usdt_trc20' && clearTrc20ApiKey.value) {
+    // 显式清除才发送空串；普通编辑留空仍省略，保留服务端已保存的密钥。
+    filteredConfig.apiKey = ''
+  }
 
   // Inject computed callback URLs (each URL = independent base + fixed path)
   // If base URL is empty, auto-fill with current domain
   const paths = PROVIDER_CALLBACK_PATHS[form.provider_key]
   if (paths) {
-    const notifyBase = notifyBaseUrl.value.trim() || defaultBaseUrl
-    const returnBase = returnBaseUrl.value.trim() || defaultBaseUrl
+    if (form.provider_key === 'okpay') {
+      if (!isValidOKPayCallbackBase(notifyBaseUrl.value)) {
+        emitValidationError(t('admin.settings.payment.validationOkpayNotifyBase'))
+        return
+      }
+      if (!isValidOKPayCallbackBase(returnBaseUrl.value)) {
+        emitValidationError(t('admin.settings.payment.validationOkpayReturnBase'))
+        return
+      }
+    }
+    const notifyBase = (notifyBaseUrl.value.trim() || defaultBaseUrl).replace(/\/+$/, '')
+    const returnBase = (returnBaseUrl.value.trim() || defaultBaseUrl).replace(/\/+$/, '')
     notifyBaseUrl.value = notifyBase
     returnBaseUrl.value = returnBase
     if (paths.notifyUrl) filteredConfig['notifyUrl'] = notifyBase + paths.notifyUrl
@@ -759,7 +864,7 @@ function validateEasyPayCustomMethods(): string | null {
     if (!/^[a-z0-9_-]+$/.test(method.type)) {
       return t('admin.settings.payment.validationEasyPayCustomMethodTypeInvalid')
     }
-    if (!/^[a-z0-9_-]+$/.test(method.upstreamType)) {
+    if (!/^[a-z0-9_.-]+$/.test(method.upstreamType)) {
       return t('admin.settings.payment.validationEasyPayCustomMethodUpstreamTypeInvalid')
     }
     if ((PROVIDER_SUPPORTED_TYPES.easypay || []).includes(method.type)) {
@@ -808,8 +913,8 @@ function loadProvider(provider: ProviderInstance) {
   form.payment_mode = isValidPaymentMode(provider.provider_key, provider.payment_mode || '')
     ? (provider.payment_mode || '')
     : defaultPaymentMode(provider.provider_key)
-  form.refund_enabled = provider.refund_enabled
-  form.allow_user_refund = provider.allow_user_refund
+  form.refund_enabled = providerSupportsRefund(provider.provider_key) && provider.refund_enabled
+  form.allow_user_refund = providerSupportsRefund(provider.provider_key) && provider.allow_user_refund
   clearConfig()
   // Pre-fill config from API response. Backend omits sensitive fields entirely,
   // so those inputs stay blank — submitting blank preserves the stored secret.

@@ -13,8 +13,9 @@
         type="button"
         :title="methodLabel(method)"
         :disabled="!method.available"
+        :aria-pressed="selected === method.type"
         :class="[
-          'relative flex h-[60px] min-w-0 flex-col items-center justify-center rounded-lg border px-3 transition-all',
+          'relative flex h-[60px] min-w-0 flex-col items-center justify-center rounded-lg border px-3 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-dark-800',
           !method.available
             ? 'cursor-not-allowed border-gray-200 bg-gray-50 opacity-50 dark:border-dark-700 dark:bg-dark-800/50'
             : selected === method.type
@@ -24,7 +25,7 @@
         @click="method.available && emit('select', method.type)"
       >
         <span class="flex w-full min-w-0 items-center justify-center gap-2">
-          <img :src="methodIcon(method.type)" :alt="methodLabel(method)" class="h-7 w-7 shrink-0 object-contain" />
+          <img :src="methodIcon(method)" :alt="methodLabel(method)" class="h-7 w-7 shrink-0 object-contain" referrerpolicy="no-referrer" @error="handleIconError(method)" />
           <span class="flex min-w-0 flex-col items-start leading-none">
             <span data-testid="payment-method-label" class="block w-full truncate text-base font-semibold">
               {{ methodLabel(method) }}
@@ -43,7 +44,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { METHOD_ORDER, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from './providerConfig'
 import alipayIcon from '@/assets/icons/alipay.svg'
@@ -51,10 +52,14 @@ import wxpayIcon from '@/assets/icons/wxpay.svg'
 import stripeIcon from '@/assets/icons/stripe.svg'
 import airwallexIcon from '@/assets/icons/airwallex.svg'
 import paymentIcon from '@/assets/icons/payment.svg'
+import okpayIcon from '@/assets/icons/okpay.svg'
+import usdtIcon from '@/assets/icons/usdt.svg'
+import { normalizePaymentMethodIconUrl } from './paymentMethodIcon'
 
 export interface PaymentMethodOption {
   type: string
   display_name?: string
+  icon_url?: string
   fee_rate: number
   available: boolean
 }
@@ -69,6 +74,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const failedIconUrls = ref(new Set<string>())
 
 const METHOD_ICONS: Record<string, string> = {
   alipay: alipayIcon,
@@ -76,6 +82,8 @@ const METHOD_ICONS: Record<string, string> = {
   stripe: stripeIcon,
   airwallex: airwallexIcon,
   credit_card: paymentIcon,
+  okpay: okpayIcon,
+  usdt_trc20: usdtIcon,
 }
 
 const sortedMethods = computed(() => {
@@ -87,11 +95,19 @@ const sortedMethods = computed(() => {
   })
 })
 
-function methodIcon(type: string): string {
+function methodIcon(method: PaymentMethodOption): string {
+  const type = method.type
+  const customIcon = type === 'okpay' ? normalizePaymentMethodIconUrl(method.icon_url) : ''
+  if (customIcon && !failedIconUrls.value.has(customIcon)) return customIcon
   if (isBuiltInAlipayMethod(type)) return METHOD_ICONS.alipay
   if (isBuiltInWxpayMethod(type)) return METHOD_ICONS.wxpay
   if (type === 'airwallex') return METHOD_ICONS.airwallex
   return METHOD_ICONS[type] || paymentIcon
+}
+
+function handleIconError(method: PaymentMethodOption): void {
+  const customIcon = method.type === 'okpay' ? normalizePaymentMethodIconUrl(method.icon_url) : ''
+  if (customIcon) failedIconUrls.value.add(customIcon)
 }
 
 function methodLabel(method: PaymentMethodOption): string {
@@ -103,6 +119,7 @@ function methodSelectedClass(type: string): string {
   if (isBuiltInWxpayMethod(type)) return 'border-[#09BB07] bg-green-50 text-gray-900 shadow-sm dark:bg-green-950 dark:text-gray-100'
   if (type === 'stripe') return 'border-[#676BE5] bg-indigo-50 text-gray-900 shadow-sm dark:bg-indigo-950 dark:text-gray-100'
   if (type === 'airwallex') return 'border-[#FF6B3D] bg-orange-50 text-gray-900 shadow-sm dark:border-[#FF8E3C] dark:bg-orange-950 dark:text-gray-100'
+  if (type === 'okpay' || type === 'usdt_trc20') return 'border-teal-600 bg-teal-50 text-gray-900 shadow-sm dark:border-teal-400 dark:bg-teal-950 dark:text-gray-100'
   return 'border-primary-500 bg-primary-50 text-gray-900 shadow-sm dark:bg-primary-950 dark:text-gray-100'
 }
 </script>

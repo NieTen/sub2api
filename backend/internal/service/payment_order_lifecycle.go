@@ -12,6 +12,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/paymentauditlog"
 	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
+	"github.com/Wei-Shaw/sub2api/internal/payment/provider"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
 )
@@ -27,7 +28,7 @@ const (
 	checkPaidResultAlreadyPaid = "already_paid"
 	checkPaidResultCancelled   = "cancelled"
 
-	pendingWxpayReconcileLimit = 20
+	pendingPaymentReconcileLimit = 20
 )
 
 type checkPaidOptions struct {
@@ -154,18 +155,25 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 	if err != nil {
 		return ""
 	}
+	if client, ok := prov.(*provider.TRC20); ok {
+		return s.checkTRC20Paid(ctx, o, client)
+	}
 	queryRef := paymentOrderQueryReference(o, prov)
 	if queryRef == "" {
 		return ""
 	}
 	finishProviderCall := servertiming.ObserveDependency(ctx, "payment")
-	resp, err := prov.QueryOrder(ctx, queryRef)
+	resp, err := queryPaymentProviderOrder(ctx, prov, queryRef)
 	finishProviderCall()
 	if err != nil {
 		slog.Warn("query upstream failed", "orderID", o.ID, "error", err)
 		return ""
 	}
 	if resp.Status == payment.ProviderStatusPaid {
+		if prov.ProviderKey() == payment.TypeOKPay && o.PaymentTradeNo != "" && o.PaymentTradeNo != resp.TradeNo {
+			slog.Warn("OKPay 查单返回的平台订单号不匹配", "orderID", o.ID)
+			return ""
+		}
 		if !isValidProviderAmount(resp.Amount) {
 			s.writeAuditLog(ctx, o.ID, "PAYMENT_INVALID_AMOUNT", prov.ProviderKey(), map[string]any{
 				"expected": o.PayAmount,
@@ -179,6 +187,9 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 				return ""
 			}
 			resp = retriedResp
+		}
+		if prov.ProviderKey() == payment.TypeOKPay && o.PaymentTradeNo != "" && o.PaymentTradeNo != resp.TradeNo {
+			return ""
 		}
 		notificationTradeNo := o.PaymentTradeNo
 		if upstreamTradeNo := strings.TrimSpace(resp.TradeNo); paymentOrderShouldPersistUpstreamTradeNo(queryRef, upstreamTradeNo, notificationTradeNo) {
@@ -214,7 +225,7 @@ func requeryPaidOrderOnce(ctx context.Context, prov payment.Provider, queryRef s
 		return nil, false
 	}
 	finishProviderCall := servertiming.ObserveDependency(ctx, "payment")
-	resp, err := prov.QueryOrder(ctx, queryRef)
+	resp, err := queryPaymentProviderOrder(ctx, prov, queryRef)
 	finishProviderCall()
 	if err != nil {
 		slog.Warn("query upstream retry failed", "queryRef", queryRef, "error", err)
@@ -229,6 +240,9 @@ func requeryPaidOrderOnce(ctx context.Context, prov payment.Provider, queryRef s
 func paymentOrderQueryReference(order *dbent.PaymentOrder, prov payment.Provider) string {
 	if order == nil {
 		return ""
+	}
+	if _, ok := prov.(payment.MerchantOrderQueryProvider); ok {
+		return strings.TrimSpace(order.OutTradeNo)
 	}
 
 	providerKey := ""
@@ -256,6 +270,14 @@ func paymentOrderQueryReference(order *dbent.PaymentOrder, prov payment.Provider
 		}
 		return strings.TrimSpace(order.OutTradeNo)
 	}
+}
+
+// 需要商户订单号的渠道不能使用平台流水号查单。
+func queryPaymentProviderOrder(ctx context.Context, prov payment.Provider, reference string) (*payment.QueryOrderResponse, error) {
+	if merchantProvider, ok := prov.(payment.MerchantOrderQueryProvider); ok {
+		return merchantProvider.QueryOrderByMerchantOrderID(ctx, reference)
+	}
+	return prov.QueryOrder(ctx, reference)
 }
 
 func paymentOrderShouldPersistUpstreamTradeNo(queryRef, upstreamTradeNo, currentTradeNo string) bool {
@@ -303,9 +325,9 @@ func (s *PaymentService) VerifyOrderByOutTradeNo(ctx context.Context, outTradeNo
 	return o, nil
 }
 
-// ReconcilePendingWxpayOrders actively checks recent pending WeChat orders so
-// missed provider notifications do not wait until order expiry to fulfill.
-func (s *PaymentService) ReconcilePendingWxpayOrders(ctx context.Context) (int, error) {
+// ReconcilePendingPaymentOrders actively checks recent pending Alipay and WeChat
+// orders so missed provider notifications do not wait until order expiry to fulfill.
+func (s *PaymentService) ReconcilePendingPaymentOrders(ctx context.Context) (int, error) {
 	now := time.Now()
 	orders, err := s.entClient.PaymentOrder.Query().
 		Where(
@@ -316,13 +338,17 @@ func (s *PaymentService) ReconcilePendingWxpayOrders(ctx context.Context) (int, 
 				paymentorder.PaymentTypeHasPrefix(payment.TypeWxpay+"_"),
 				paymentorder.ProviderKeyEQ(payment.TypeWxpay),
 				paymentorder.ProviderKeyHasPrefix(payment.TypeWxpay+"_"),
+				paymentorder.PaymentTypeEQ(payment.TypeAlipay),
+				paymentorder.PaymentTypeHasPrefix(payment.TypeAlipay+"_"),
+				paymentorder.ProviderKeyEQ(payment.TypeAlipay),
+				paymentorder.ProviderKeyHasPrefix(payment.TypeAlipay+"_"),
 			),
 		).
 		Order(dbent.Asc(paymentorder.FieldCreatedAt)).
-		Limit(pendingWxpayReconcileLimit).
+		Limit(pendingPaymentReconcileLimit).
 		All(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("query pending wxpay orders: %w", err)
+		return 0, fmt.Errorf("query pending payment orders: %w", err)
 	}
 
 	recovered := 0
@@ -402,7 +428,7 @@ func (s *PaymentService) getOrderProvider(ctx context.Context, o *dbent.PaymentO
 		return nil, fmt.Errorf("load order provider instance: %w", err)
 	}
 	if inst != nil {
-		return s.createProviderFromInstance(ctx, inst)
+		return s.createProviderFromOrderInstance(ctx, inst, o)
 	}
 	if !paymentOrderAllowsRegistryFallback(o) {
 		return nil, fmt.Errorf("order %d provider instance is unresolved", o.ID)
@@ -447,6 +473,10 @@ func paymentOrderFallbackProviderKey(registry *payment.Registry, order *dbent.Pa
 }
 
 func (s *PaymentService) createProviderFromInstance(ctx context.Context, inst *dbent.PaymentProviderInstance) (payment.Provider, error) {
+	return s.createProviderFromOrderInstance(ctx, inst, nil)
+}
+
+func (s *PaymentService) createProviderFromOrderInstance(ctx context.Context, inst *dbent.PaymentProviderInstance, order *dbent.PaymentOrder) (payment.Provider, error) {
 	if inst == nil {
 		return nil, fmt.Errorf("payment provider instance is missing")
 	}
@@ -454,6 +484,20 @@ func (s *PaymentService) createProviderFromInstance(ctx context.Context, inst *d
 	cfg, err := s.loadBalancer.GetInstanceConfig(ctx, int64(inst.ID))
 	if err != nil {
 		return nil, fmt.Errorf("load provider instance config: %w", err)
+	}
+	// 固定订单创建时的签名协议，避免管理员切换协议后拒绝旧订单回调。
+	// 升级前的订单没有该快照字段，仍按附件 PHP 的 MD5 协议处理。
+	if inst.ProviderKey == payment.TypeOKPay && order != nil {
+		orderConfig := make(map[string]string, len(cfg)+1)
+		for key, value := range cfg {
+			orderConfig[key] = value
+		}
+		cfg = orderConfig
+		algorithm := psSnapshotStringValue(order.ProviderSnapshot["signature_algorithm"])
+		if algorithm == "" {
+			algorithm = provider.OKPaySignatureLegacyMD5
+		}
+		cfg["signatureAlgorithm"] = algorithm
 	}
 	if inst.PaymentMode != "" {
 		cfg["paymentMode"] = inst.PaymentMode
