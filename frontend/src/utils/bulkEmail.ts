@@ -17,6 +17,7 @@ export function sanitizeBulkEmailHTML(value: string): string {
     FORBID_CONTENTS: ['script', 'style', 'iframe', 'object', 'embed', 'template', 'svg', 'math', 'form', 'textarea', 'button', 'select', 'video', 'audio'],
     RETURN_DOM_FRAGMENT: true
   })
+  if (!fragment) return ''
   fragment.querySelectorAll('*').forEach(element => {
     const safeStyle = (element.getAttribute('style') || '').split(';').flatMap(declaration => {
       const separator = declaration.indexOf(':')
