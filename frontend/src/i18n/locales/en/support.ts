@@ -11,6 +11,7 @@ export default {
   support: {
     title: 'My tickets', adminTitle: 'Support tickets', description: 'Read replies and share details or screenshots.',
     adminDescription: 'Manage support conversations from the web and Telegram.',
+    autoCloseHint: 'Tickets close automatically after more than 7 days without a reply. A reply from the user or support restarts the timer.',
     newTicket: 'New ticket', subject: 'Subject', subjectPlaceholder: 'Briefly describe your issue',
     content: 'Message', contentPlaceholder: 'Describe what happened and when. You can paste screenshots here.',
     allStatus: 'All statuses', open: 'Open', closed: 'Closed', noTickets: 'No tickets yet',
@@ -45,7 +46,17 @@ export default {
   bulkMail: {
     title: 'Bulk email', description: 'Select recipients, review your email and track delivery to each user.',
     new: 'Compose email', history: 'Email batches', subject: 'Subject', body: 'Message',
-    bodyHint: 'Write in plain text. Attached images will appear in the email.', recipients: 'Recipients',
+    bodyHint: 'Use rich text or a template. Images appear below the message. The preview updates live; appearance may vary slightly by email client.', recipients: 'Recipients',
+    editor: {
+      templates: 'Built-in templates', applyTemplate: 'Apply template', styles: { classic: 'Business', announcement: 'Blue announcement', warm: 'Warm greeting', newsletter: 'Purple newsletter' },
+      replaceHint: 'Applying a template replaces the current message and keeps attached images.', replace: 'Replace message',
+      toolbar: 'Message formatting', bold: 'Bold', italic: 'Italic', underline: 'Underline', heading: 'Heading', paragraph: 'Paragraph', bullets: 'Bullets', numbered: 'Numbered list',
+      alignLeft: 'Align left', alignCenter: 'Center', clearFormat: 'Clear format', undo: 'Undo', redo: 'Redo', color: 'Text color', link: 'Link', linkUrl: 'Link URL', insertLink: 'Insert link',
+      invalidLink: 'Enter a complete http://, https:// or mailto: link.', placeholder: 'Write your message here, or start with a template above…',
+      preview: 'Live preview', previewHint: 'Updates with your message and images', previewEmpty: 'Write a message or add images to see your preview.', characterCount: '{count} characters',
+      tooLong: 'The message is too long. Please shorten it and try again.', templateHeading: 'To our users', templateGreeting: 'Hello, and thank you for your continued support!',
+      templateMessage: 'Enter your announcement here. Use the toolbar to format your message, highlight key points or add links.', templateClosing: 'If you need help, please contact us through a support ticket. Enjoy your experience!'
+    },
     selectedUsers: 'Select users', allActive: 'All active users', allActiveHint: 'Matching active users are saved when you create the draft. Review the exact recipient count before sending.',
     searchUsers: 'Search by email or username', selectedCount: '{count} users selected', noUsers: 'No active users found',
     filters: {

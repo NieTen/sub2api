@@ -262,6 +262,11 @@ func (s *SupportDeliveryService) Start() {
 			}
 		}
 	}()
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.runTicketAutoClose(ctx)
+	}()
 }
 func (s *SupportDeliveryService) Stop() {
 	s.mu.Lock()

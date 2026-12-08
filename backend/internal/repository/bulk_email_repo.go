@@ -25,6 +25,9 @@ func (r *bulkEmailRepository) CreateDraft(ctx context.Context, b *service.BulkEm
 		return err
 	}
 	b.RecipientFilter = filter
+	if b.BodyFormat == "" {
+		b.BodyFormat = "plain"
+	}
 	filterJSON, err := json.Marshal(filter)
 	if err != nil {
 		return err
@@ -67,7 +70,7 @@ func (r *bulkEmailRepository) CreateDraft(ctx context.Context, b *service.BulkEm
 	if err != nil {
 		return err
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO bulk_email_batches(created_by,subject,body,images,image_count,recipient_filter) VALUES($1,$2,$3,$4::jsonb,$5,$6::jsonb) RETURNING id,created_at,updated_at`, b.CreatedBy, b.Subject, b.Body, string(images), b.ImageCount, string(filterJSON)).Scan(&b.ID, &b.CreatedAt, &b.UpdatedAt)
+	err = tx.QueryRowContext(ctx, `INSERT INTO bulk_email_batches(created_by,subject,body,body_format,images,image_count,recipient_filter) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb) RETURNING id,created_at,updated_at`, b.CreatedBy, b.Subject, b.Body, b.BodyFormat, string(images), b.ImageCount, string(filterJSON)).Scan(&b.ID, &b.CreatedAt, &b.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -97,7 +100,7 @@ func (r *bulkEmailRepository) CreateDraft(ctx context.Context, b *service.BulkEm
 	return tx.Commit()
 }
 
-const bulkBatchProjection = `b.id,b.created_by,b.subject,b.body,b.status,b.created_at,b.updated_at,b.image_count,
+const bulkBatchProjection = `b.id,b.created_by,b.subject,b.body,b.body_format,b.status,b.created_at,b.updated_at,b.image_count,
 	(SELECT COUNT(r.id) FROM bulk_email_recipients r WHERE r.batch_id=b.id),
 	(SELECT COUNT(r.id) FROM bulk_email_recipients r WHERE r.batch_id=b.id AND r.status='sent'),
 	(SELECT COUNT(r.id) FROM bulk_email_recipients r WHERE r.batch_id=b.id AND r.status='failed'),
@@ -118,7 +121,7 @@ func (r *bulkEmailRepository) List(ctx context.Context, page, pageSize int) ([]s
 	for rows.Next() {
 		var b service.BulkEmailBatch
 		var filterJSON []byte
-		if err = rows.Scan(&b.ID, &b.CreatedBy, &b.Subject, &b.Body, &b.Status, &b.CreatedAt, &b.UpdatedAt, &b.ImageCount, &b.TotalCount, &b.SentCount, &b.FailedCount, &b.UnconfirmedCount, &filterJSON); err != nil {
+		if err = rows.Scan(&b.ID, &b.CreatedBy, &b.Subject, &b.Body, &b.BodyFormat, &b.Status, &b.CreatedAt, &b.UpdatedAt, &b.ImageCount, &b.TotalCount, &b.SentCount, &b.FailedCount, &b.UnconfirmedCount, &filterJSON); err != nil {
 			return nil, 0, err
 		}
 		if err = decodeBulkEmailFilter(filterJSON, &b); err != nil {
@@ -133,7 +136,7 @@ func (r *bulkEmailRepository) Get(ctx context.Context, id int64) (*service.BulkE
 	var b service.BulkEmailBatch
 	var images []byte
 	var filterJSON []byte
-	err := r.db.QueryRowContext(ctx, `SELECT `+bulkBatchProjection+`,b.images FROM bulk_email_batches b WHERE b.id=$1`, id).Scan(&b.ID, &b.CreatedBy, &b.Subject, &b.Body, &b.Status, &b.CreatedAt, &b.UpdatedAt, &b.ImageCount, &b.TotalCount, &b.SentCount, &b.FailedCount, &b.UnconfirmedCount, &filterJSON, &images)
+	err := r.db.QueryRowContext(ctx, `SELECT `+bulkBatchProjection+`,b.images FROM bulk_email_batches b WHERE b.id=$1`, id).Scan(&b.ID, &b.CreatedBy, &b.Subject, &b.Body, &b.BodyFormat, &b.Status, &b.CreatedAt, &b.UpdatedAt, &b.ImageCount, &b.TotalCount, &b.SentCount, &b.FailedCount, &b.UnconfirmedCount, &filterJSON, &images)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, service.ErrBulkEmailNotFound
 	}

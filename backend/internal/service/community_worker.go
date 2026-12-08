@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"time"
@@ -140,8 +141,14 @@ func (s *CommunityService) reconcileExpiringInvite(ctx context.Context, c *Commu
 	if membership == nil || membership.GroupChatID != invite.GroupChatID || membership.Status != "pending" || membership.AuthorizedInviteID != invite.ID {
 		return nil
 	}
-	if invite.ExpiresAt.After(time.Now()) && invite.BotID == c.BotID {
-		return nil
+	if invite.ExpiresAt.After(time.Now()) && invite.BotID == c.BotID && invite.Status == "active" {
+		blocked, blockErr := s.repo.IsJoinBlocked(ctx, membership.UserID)
+		if blockErr != nil {
+			return blockErr
+		}
+		if !blocked {
+			return nil
+		}
 	}
 	status := "left"
 	if invite.BotID == c.BotID {
@@ -159,6 +166,9 @@ func (s *CommunityService) reconcileExpiringInvite(ctx context.Context, c *Commu
 			if err != nil {
 				if !communityPermanentError(err) {
 					return err
+				}
+				if errors.Is(err, ErrCommunityJoinBlocked) && strconv.FormatInt(invite.GroupChatID, 10) == c.GroupChatID {
+					return s.ejectJoinBlockedMember(ctx, c, membership.UserID, invite.TelegramUserID, invite.GroupChatID)
 				}
 				if !communityMemberPrivileged(member) && member.User.ID != c.BotID {
 					if err = s.delivery.telegramJSON(ctx, shared.TelegramBotToken, "banChatMember", communityBanMemberRequest{ChatID: strconv.FormatInt(invite.GroupChatID, 10), UserID: invite.TelegramUserID, UntilDate: time.Now().Add(time.Minute).Unix(), RevokeMessages: false}, nil); err != nil {

@@ -1607,8 +1607,8 @@ func cloneAPIKeyWithGroup(apiKey *service.APIKey, group *service.Group) *service
 	return &cloned
 }
 
-// Usage handles getting account balance and usage statistics for CC Switch integration
-// GET /v1/usage
+// Usage 返回余额与用量统计，兼容 CC Switch 的两种查询路径。
+// GET /v1/usage 或 GET /user/balance
 //
 // Two modes:
 //   - quota_limited: API Key has quota or rate limits configured. Returns key-level limits/usage.
@@ -1816,6 +1816,26 @@ func (h *GatewayHandler) usageQuotaLimited(c *gin.Context, ctx context.Context, 
 		resp["model_stats"] = modelStats
 	}
 
+	writeGatewayUsageResponse(c, resp)
+}
+
+// writeGatewayUsageResponse 补齐 CC Switch 兼容字段，保留原有用量响应。
+func writeGatewayUsageResponse(c *gin.Context, resp gin.H) {
+	resp["is_active"] = resp["isValid"]
+	resp["balance"] = resp["remaining"]
+	// 仅配置周期限额时没有总剩余额度，展示已返回周期中的最小剩余额度。
+	// 未获取到额度数据时保留 null，避免将未知余额误报为零。
+	if resp["balance"] == nil {
+		if rateLimits, ok := resp["rate_limits"].([]gin.H); ok {
+			for _, limit := range rateLimits {
+				if remaining, ok := limit["remaining"].(float64); ok {
+					if balance, ok := resp["balance"].(float64); !ok || remaining < balance {
+						resp["balance"] = remaining
+					}
+				}
+			}
+		}
+	}
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -1830,7 +1850,7 @@ func (h *GatewayHandler) usageUnrestricted(c *gin.Context, ctx context.Context, 
 			"unit":     "USD",
 		}
 
-		// 订阅信息可能不在 context 中（/v1/usage 路径跳过了中间件的计费检查）
+		// 订阅信息可能不在 context 中（用量和余额查询跳过了中间件的计费检查）
 		subscription, ok := middleware2.GetSubscriptionFromContext(c)
 		if ok {
 			remaining := h.calculateSubscriptionRemaining(apiKey.Group, subscription)
@@ -1856,7 +1876,7 @@ func (h *GatewayHandler) usageUnrestricted(c *gin.Context, ctx context.Context, 
 		if modelStats != nil {
 			resp["model_stats"] = modelStats
 		}
-		c.JSON(http.StatusOK, resp)
+		writeGatewayUsageResponse(c, resp)
 		return
 	}
 
@@ -1884,7 +1904,7 @@ func (h *GatewayHandler) usageUnrestricted(c *gin.Context, ctx context.Context, 
 	if modelStats != nil {
 		resp["model_stats"] = modelStats
 	}
-	c.JSON(http.StatusOK, resp)
+	writeGatewayUsageResponse(c, resp)
 }
 
 // calculateSubscriptionRemaining 计算订阅剩余可用额度

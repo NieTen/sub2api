@@ -43,7 +43,7 @@ export default {
     saved: '客服与社群设置已保存', saving: '正在保存并验证…', saveFailed: '保存失败，请检查配置后重试。',
     members: {
       title: '社群成员', description: '查看网站用户的入群情况及绑定的 Telegram 账号。',
-      search: '搜索用户 ID、邮箱、用户名或 Telegram ID', all: '全部状态', total: '网站用户',
+      search: '搜索邮箱、账号、TG 名称、TG 用户名或 ID', all: '全部状态', total: '网站用户',
       joined: '已入群', not_joined: '未入群', pending: '待入群', left: '已离群',
       banned: '已踢出', noReentry: '禁止再次入群', bannedHint: '此用户已被管理员移出群组，禁止再次加入。解除账号绑定不会取消禁入。',
       summaryHint: '统计包含当前搜索匹配的全部网站用户，不受状态筛选影响。“未入群”包含未领取邀请、待入群、已离群和已踢出。',
@@ -51,9 +51,22 @@ export default {
       joinedAt: '首次入群时间', inviteExpires: '邀请到期', notBound: '尚未绑定', active: '启用', disabled: '已停用',
       empty: '没有匹配的用户', emptyHint: '调整搜索关键词或状态筛选后重试。', loadFailed: '加载社群成员失败，请重试。',
       openDetail: '查看 {name} 的用户详情', detail: '社群用户详情', detailFailed: '加载用户详情失败，请点击头像重试。', botAccount: '机器人账号',
-      unbindTitle: '按工单解除绑定', unbindHint: '仅处理此网站用户提交的解绑工单。解除后，用户才能绑定其他 Telegram 账号；原禁入限制仍保留。',
-      ticketID: '该用户的工单 ID', ticketPlaceholder: '填写已核实的工单编号', unbindConfirm: '我已核实工单申请人及当前绑定，确认解除此绑定。',
-      unbind: '解除绑定', unbinding: '正在解除…', unbound: '已解除绑定。用户可以重新核对并绑定其他账号，原禁入限制仍然有效。', unbindFailed: '解除绑定失败，请检查工单与用户信息后重试。'
+      manageUser: '解除绑定 / 拉黑用户', viewUsage: '查看用户使用记录', backToUser: '返回用户信息',
+      rechargeHistory: '充值与调整记录', rechargeFailed: '加载充值记录失败，请重试。', retry: '重试', historyFailed: '加载用户信息失败，请重试。',
+      unbindTitle: '解除 Telegram 绑定', unbindHint: '解除绑定会清除当前 Telegram 身份和未使用的邀请。原有入群禁用状态不会改变。',
+      unbind: '解除绑定', unbinding: '正在解除…', unbound: '已解除绑定。用户可以重新绑定 Telegram 账号。', unbindSuccess: '已解除 Telegram 绑定。',
+      blacklist: '拉黑用户', unblacklist: '取消拉黑', retryRemove: '重试移出群组', blocked: '已拉黑', allowed: '允许入群',
+      blacklistHint: '拉黑会禁止此网站账号再次申请邀请，并同时将其移出 Telegram 群组。',
+      unbindConfirmDetail: '确认解除此用户的 Telegram 绑定？用户之后可以重新绑定。',
+      blockConfirmDetail: '确认拉黑并移出此用户？该账号将无法再次申请入群。',
+      unblockConfirmDetail: '确认取消拉黑？此操作不会自动将用户重新加入群组。',
+      blockSuccess: '用户已拉黑并移出群组。', unblockSuccess: '已取消拉黑。', actionFailed: '操作未完成，请重试。',
+      refreshAfterActionFailed: '操作已完成，但成员状态暂时无法刷新，请重试刷新。'
+    },
+    activity: {
+      title: '群组动态', description: '按时间倒序查看近期入群、置顶和群消息。',
+      empty: '暂无群组动态', loadFailed: '群组动态加载失败，请重试。',
+      joined: '加入群组', pinned: '置顶消息', text: '群消息', left: '离开群组', other: '群组事件'
     },
     chat: {
       title: '群消息', description: '仅管理员可查看机器人收到的群消息。支持自动刷新与加载更早记录；机器人未收到的历史消息无法补取。',

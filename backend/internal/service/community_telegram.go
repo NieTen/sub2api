@@ -55,6 +55,9 @@ type communityTelegramMessage struct {
 	Animation      *SupportTelegramDocument   `json:"animation"`
 	Sticker        *SupportTelegramDocument   `json:"sticker"`
 	VideoNote      *SupportTelegramDocument   `json:"video_note"`
+	NewChatMembers []communityTelegramUser    `json:"new_chat_members"`
+	LeftChatMember *communityTelegramUser     `json:"left_chat_member"`
+	PinnedMessage  *communityTelegramMessage  `json:"pinned_message"`
 	ReplyToMessage json.RawMessage            `json:"reply_to_message"`
 	Raw            map[string]json.RawMessage `json:"-"`
 }
@@ -110,7 +113,7 @@ func communityMemberPrivileged(m *communityTelegramMember) bool {
 	return m != nil && (m.Status == "administrator" || m.Status == "creator")
 }
 func communityPermanentError(err error) bool {
-	return errors.Is(err, ErrCommunityNotFound) || errors.Is(err, ErrCommunityConflict) || errors.Is(err, ErrCommunityInvalid) || errors.Is(err, ErrUserNotFound) || errors.Is(err, ErrCommunityVIPRequired) || errors.Is(err, ErrCommunityBanned)
+	return errors.Is(err, ErrCommunityNotFound) || errors.Is(err, ErrCommunityConflict) || errors.Is(err, ErrCommunityInvalid) || errors.Is(err, ErrUserNotFound) || errors.Is(err, ErrCommunityVIPRequired) || errors.Is(err, ErrCommunityBanned) || errors.Is(err, ErrCommunityJoinBlocked)
 }
 func communityTelegramBadRequest(err error) bool {
 	var api *SupportTelegramAPIError
@@ -183,6 +186,9 @@ func (s *CommunityService) processWebhook(ctx context.Context, c *CommunitySetti
 	groupID, _ := strconv.ParseInt(c.GroupChatID, 10, 64)
 	for _, message := range []*communityTelegramMessage{update.Message, update.EditedMessage} {
 		if communityGroupMessage(message, groupID) {
+			if err := s.recordGroupMessage(ctx, c, update.UpdateID, message); err != nil {
+				return err
+			}
 			return s.repo.SaveChatMessage(ctx, communityArchiveMessage(c.BotID, &update.UpdateID, message))
 		}
 	}
@@ -430,6 +436,9 @@ func (s *CommunityService) processMemberUpdate(ctx context.Context, c *Community
 	if err != nil && !communityPermanentError(err) {
 		return err
 	}
+	if membership == nil && communityMemberPresent(&update.OldChatMember) && communityMemberPresent(&member) {
+		return nil
+	}
 	if !communityMemberPresent(&member) {
 		// 本人退出保留原绑定；管理员移出形成永久禁入。机器人自己的资格校验短踢不能视为管理员封禁。
 		externalActor := update.From.ID > 0 && update.From.ID != id && update.From.ID != c.BotID
@@ -489,11 +498,23 @@ func (s *CommunityService) processMemberUpdate(ctx context.Context, c *Community
 		if errors.Is(activeErr, ErrCommunityBanned) {
 			return s.enforceCommunityBan(ctx, c, shared, id)
 		}
+		if membership.Status == "joined" && communityMemberPresent(&update.OldChatMember) && (activeErr == nil || errors.Is(activeErr, ErrCommunityJoinBlocked)) {
+			return nil
+		}
+		if errors.Is(activeErr, ErrCommunityJoinBlocked) {
+			return s.ejectJoinBlockedMember(ctx, c, membership.UserID, id, update.Chat.ID)
+		}
 		if activeErr != nil && !communityPermanentError(activeErr) {
 			return activeErr
 		}
 		if activeErr == nil && (membership.Status == "joined" || membership.AuthorizedInviteID > 0) && !member.User.IsBot {
+			if membership.Status == "joined" && communityMemberPresent(&update.OldChatMember) {
+				return nil
+			}
 			if err = s.completeCommunityJoin(ctx, c, shared, membership, authorizedInvite, update.Date, updateID); err != nil {
+				if errors.Is(err, ErrCommunityJoinBlocked) {
+					return s.ejectJoinBlockedMember(ctx, c, membership.UserID, id, update.Chat.ID)
+				}
 				if communityPermanentError(err) {
 					return nil
 				}

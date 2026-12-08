@@ -39,6 +39,98 @@ func (r *communityRepository) CheckAdmission(ctx context.Context, userID, telegr
 	return nil
 }
 
+func communityCheckJoinBlocked(ctx context.Context, tx *sql.Tx, userID int64) error {
+	var blocked bool
+	if err := tx.QueryRowContext(ctx, communityJoinBlockedQuery, userID).Scan(&blocked); err != nil {
+		return err
+	}
+	if blocked {
+		return service.ErrCommunityJoinBlocked
+	}
+	return nil
+}
+
+func (r *communityRepository) IsJoinBlocked(ctx context.Context, userID int64) (bool, error) {
+	var blocked bool
+	err := r.db.QueryRowContext(ctx, communityJoinBlockedQuery, userID).Scan(&blocked)
+	return blocked, err
+}
+
+// SetJoinBlocked 先锁定网站用户，再撤销尚未消费的邀请，避免并发操作留下可用入口。
+func (r *communityRepository) SetJoinBlocked(ctx context.Context, userID int64, blocked bool) error {
+	return r.transaction(ctx, func(tx *sql.Tx) error {
+		var lockedID int64
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id=$1 AND deleted_at IS NULL FOR NO KEY UPDATE`, userID).Scan(&lockedID); err != nil {
+			return err
+		}
+		if !blocked {
+			_, err := tx.ExecContext(ctx, `DELETE FROM community_join_restrictions WHERE user_id=$1`, userID)
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO community_join_restrictions(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING`, userID); err != nil {
+			return err
+		}
+		for _, query := range []string{
+			`UPDATE community_invites SET status='revoke_pending',available_at=NOW() WHERE user_id=$1 AND status='active'`,
+			`UPDATE community_challenges SET status='superseded',updated_at=NOW() WHERE user_id=$1 AND status IN ('waiting','claimed','confirmed')`,
+			`DELETE FROM community_invite_leases WHERE user_id=$1`,
+		} {
+			if _, err := tx.ExecContext(ctx, query, userID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (r *communityRepository) SetJoinRestrictionTelegramBan(ctx context.Context, userID int64, applied bool) error {
+	return communityChanged(r.db.ExecContext(ctx, `UPDATE community_join_restrictions SET telegram_ban_applied=$2 WHERE user_id=$1`, userID, applied))
+}
+
+// RecordCommunityKick 更新绑定状态，但不创建管理员封禁记录。
+func (r *communityRepository) RecordCommunityKick(ctx context.Context, telegramID, groupID int64, at time.Time) error {
+	if telegramID <= 0 || groupID >= 0 {
+		return service.ErrCommunityInvalid
+	}
+	return r.transaction(ctx, func(tx *sql.Tx) error {
+		if err := communityLockAdmission(ctx, tx, groupID); err != nil {
+			return err
+		}
+		member, err := scanCommunityMember(tx.QueryRowContext(ctx, `SELECT `+communityMemberColumns+` FROM community_memberships WHERE telegram_user_id=$1`, telegramID))
+		if errors.Is(err, service.ErrCommunityNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if member.GroupChatID != groupID {
+			return service.ErrCommunityConflict
+		}
+		if err = communityLockUser(ctx, tx, member.UserID, false); err != nil {
+			return err
+		}
+		member, err = scanCommunityMember(tx.QueryRowContext(ctx, `SELECT `+communityMemberColumns+` FROM community_memberships WHERE telegram_user_id=$1 FOR UPDATE`, telegramID))
+		if errors.Is(err, service.ErrCommunityNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if member.GroupChatID != groupID {
+			return service.ErrCommunityConflict
+		}
+		if member.JoinedAt == nil && member.BoundAt == nil {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM community_memberships WHERE user_id=$1 AND telegram_user_id=$2 AND group_chat_id=$3`, member.UserID, telegramID, groupID); err != nil {
+				return err
+			}
+		} else if _, err = tx.ExecContext(ctx, `UPDATE community_memberships SET status='left',authorized_invite_id=NULL,updated_at=$4 WHERE user_id=$1 AND telegram_user_id=$2 AND group_chat_id=$3`, member.UserID, telegramID, groupID, at); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE community_invites SET status='revoke_pending',available_at=NOW() WHERE user_id=$1 AND status='active'`, member.UserID)
+		return err
+	})
+}
+
 func (r *communityRepository) RecordMemberRemoval(ctx context.Context, telegramID, groupID, eventDate, updateID, actorID int64, banned bool) error {
 	if telegramID <= 0 || groupID >= 0 || eventDate <= 0 || updateID < 0 {
 		return service.ErrCommunityInvalid

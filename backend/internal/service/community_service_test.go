@@ -21,6 +21,13 @@ type communityTestRepository struct {
 	active               bool
 	paid                 bool
 	paidErr              error
+	blocked              bool
+	blockedErr           error
+	blockOnJoinedMark    bool
+	adminErr             error
+	adminUserID          int64
+	telegramBanApplied   bool
+	activities           []CommunityActivity
 	paidChecks           int
 	stateReads           int
 	queued               int
@@ -57,6 +64,80 @@ func (r *communityTestRepository) CheckAdmission(_ context.Context, userID, tele
 	if r.member != nil && r.member.GroupChatID == groupID && r.member.Status == "banned" && (r.member.UserID == userID || r.member.TelegramUserID == telegramID) {
 		return ErrCommunityBanned
 	}
+	return nil
+}
+
+func (r *communityTestRepository) IsJoinBlocked(context.Context, int64) (bool, error) {
+	return r.blocked, r.blockedErr
+}
+
+func (r *communityTestRepository) SetJoinBlocked(_ context.Context, _ int64, blocked bool) error {
+	if r.adminErr != nil {
+		return r.adminErr
+	}
+	r.blocked = blocked
+	if !blocked {
+		r.telegramBanApplied = false
+	}
+	return nil
+}
+
+func (r *communityTestRepository) SetJoinRestrictionTelegramBan(_ context.Context, _ int64, applied bool) error {
+	r.telegramBanApplied = applied
+	return nil
+}
+
+func (r *communityTestRepository) GetMember(_ context.Context, groupID, botID, userID int64) (*CommunityMemberItem, error) {
+	r.adminUserID = userID
+	r.listGroupID, r.listBotID = groupID, botID
+	item := &CommunityMemberItem{UserID: userID, JoinBlocked: r.blocked, TelegramBanApplied: r.telegramBanApplied}
+	if r.member != nil && r.member.UserID == userID {
+		item.TelegramUserID = r.member.TelegramUserID
+		item.TelegramUsername = r.member.TelegramUsername
+		item.TelegramName = r.member.TelegramName
+		item.Status = r.member.Status
+	}
+	return item, nil
+}
+
+func (r *communityTestRepository) UnbindMember(_ context.Context, userID int64) error {
+	r.adminUserID = userID
+	if r.adminErr != nil {
+		return r.adminErr
+	}
+	r.member, r.challenge = nil, nil
+	return nil
+}
+
+func (r *communityTestRepository) RecordCommunityKick(_ context.Context, telegramID, groupID int64, _ time.Time) error {
+	if r.member != nil && r.member.TelegramUserID == telegramID && r.member.GroupChatID == groupID {
+		r.member.Status = "left"
+		r.member.AuthorizedInviteID = 0
+		r.marked = append(r.marked, "left")
+	}
+	return nil
+}
+
+func (r *communityTestRepository) RecordActivity(_ context.Context, activity CommunityActivity) error {
+	r.activities = append(r.activities, activity)
+	return nil
+}
+
+func (r *communityTestRepository) ListActivities(_ context.Context, _, _ int64, filter CommunityActivityFilter) (*CommunityActivityPage, error) {
+	items := append([]CommunityActivity(nil), r.activities...)
+	if filter.UserID > 0 {
+		filtered := items[:0]
+		for _, item := range items {
+			if item.UserID == filter.UserID {
+				filtered = append(filtered, item)
+			}
+		}
+		items = filtered
+	}
+	return &CommunityActivityPage{Items: items, Total: int64(len(items)), Page: filter.Page, PageSize: filter.PageSize}, nil
+}
+
+func (r *communityTestRepository) SaveChatMessage(context.Context, *CommunityChatMessage) error {
 	return nil
 }
 
@@ -197,6 +278,10 @@ func (r *communityTestRepository) AuthorizeJoin(ctx context.Context, hash string
 	return r.member, r.invite, nil
 }
 func (r *communityTestRepository) MarkMembership(ctx context.Context, telegramID, groupID int64, status string, eventDate, updateID int64) error {
+	if status == "joined" && r.blockOnJoinedMark {
+		r.blocked = true
+		return ErrCommunityJoinBlocked
+	}
 	if r.member == nil || r.member.TelegramUserID != telegramID {
 		return ErrCommunityNotFound
 	}
@@ -261,6 +346,7 @@ type communityTestTelegram struct {
 	memberStatus string
 	publicGroup  bool
 	badMember    bool
+	failedMethod string
 	sendStatus   int
 	messages     []supportTelegramTextRequest
 	bans         []communityBanMemberRequest
@@ -272,6 +358,11 @@ func (r *communityTestTelegram) RoundTrip(request *http.Request) (*http.Response
 	r.methods = append(r.methods, method)
 	var result any = true
 	status := 200
+	if method == r.failedMethod {
+		status = 400
+		raw, _ := json.Marshal(map[string]any{"ok": false, "result": false, "description": "测试失败"})
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(string(raw))), Header: make(http.Header)}, nil
+	}
 	switch method {
 	case "getMe":
 		result = communityTelegramUser{ID: r.botID, IsBot: true, Username: "site_test_bot"}
@@ -313,6 +404,9 @@ func (r *communityTestTelegram) RoundTrip(request *http.Request) (*http.Response
 		var input communityBanMemberRequest
 		_ = json.NewDecoder(request.Body).Decode(&input)
 		r.bans = append(r.bans, input)
+		r.present, r.memberStatus = false, "kicked"
+	case "unbanChatMember":
+		r.present, r.memberStatus = false, "left"
 	case "createChatInviteLink":
 		result = communityTelegramInvite{InviteLink: "https://t.me/+personal_link", CreatesJoinRequest: true, ExpireDate: time.Now().Add(15 * time.Minute).Unix()}
 	case "approveChatJoinRequest":

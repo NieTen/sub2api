@@ -41,6 +41,10 @@ func communityExpectAdmissionAllowed(mock sqlmock.Sqlmock) {
 	mock.ExpectQuery(`SELECT EXISTS .*community_bans`).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 }
 
+func communityExpectJoinNotBlocked(mock sqlmock.Sqlmock, userID int64) {
+	mock.ExpectQuery(regexp.QuoteMeta(communityJoinBlockedQuery)).WithArgs(userID).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+}
+
 func TestCommunityChallengeIdentityCannotBeReplaced(t *testing.T) {
 	r, mock := communityTestRepo(t)
 	mock.ExpectBegin()
@@ -98,6 +102,7 @@ func TestCommunityClaimedInvitationCannotAuthorizeOtherTelegram(t *testing.T) {
 	communityExpectAdmissionLock(mock)
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT user_id FROM community_invites WHERE url_hash=$1 AND group_chat_id=$2 AND bot_id=$3`)).WithArgs("invite-hash", int64(-100), int64(88)).WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(2))
 	communityExpectActiveLock(mock)
+	communityExpectJoinNotBlocked(mock, 2)
 	communityExpectAdmissionAllowed(mock)
 	mock.ExpectQuery(`SELECT .* FROM community_memberships WHERE user_id=\$1 FOR UPDATE`).WithArgs(int64(2)).WillReturnRows(communityTestMember("pending", 7, 1000, 24))
 	mock.ExpectRollback()
@@ -112,6 +117,7 @@ func TestCommunityOldJoinRequestCannotOverrideLaterLeave(t *testing.T) {
 	communityExpectAdmissionLock(mock)
 	mock.ExpectQuery(`SELECT user_id FROM community_invites`).WithArgs("invite-hash", int64(-100), int64(88)).WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(2))
 	communityExpectActiveLock(mock)
+	communityExpectJoinNotBlocked(mock, 2)
 	communityExpectAdmissionAllowed(mock)
 	mock.ExpectQuery(`SELECT .* FROM community_memberships.*FOR UPDATE`).WithArgs(int64(2)).WillReturnRows(communityTestMember("left", 0, 2000, 30))
 	mock.ExpectRollback()
@@ -132,6 +138,7 @@ func TestCommunityExpiredAuthorizationOnlyReplaysExactEvent(t *testing.T) {
 			communityExpectAdmissionLock(mock)
 			mock.ExpectQuery(`SELECT user_id FROM community_invites`).WithArgs("invite-hash", int64(-100), int64(88)).WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(2))
 			communityExpectActiveLock(mock)
+			communityExpectJoinNotBlocked(mock, 2)
 			communityExpectAdmissionAllowed(mock)
 			mock.ExpectQuery(`SELECT .* FROM community_memberships.*FOR UPDATE`).WithArgs(int64(2)).WillReturnRows(communityTestMember("pending", 7, 1000, 25))
 			query := mock.ExpectQuery(`SELECT .* FROM community_invites .*bot_id=\$5 AND \(\(status='active' AND expires_at>NOW\(\)\) OR \(id=\$6 AND \$7::bigint=\$8::bigint AND \$9::bigint=\$10::bigint\)\) FOR UPDATE`).WithArgs("invite-hash", int64(2), int64(99), int64(-100), int64(88), int64(7), tt.date, int64(1000), tt.update, int64(25))
@@ -163,6 +170,7 @@ func TestCommunityJoinRequiresSavedAuthorization(t *testing.T) {
 	communityExpectActiveLock(mock)
 	communityExpectAdmissionAllowed(mock)
 	mock.ExpectQuery(`SELECT .* FROM community_memberships WHERE user_id=\$1 FOR UPDATE`).WithArgs(int64(2)).WillReturnRows(communityTestMember("pending", 0, 0, -1))
+	communityExpectJoinNotBlocked(mock, 2)
 	mock.ExpectRollback()
 	err := r.MarkMembership(context.Background(), 99, -100, "joined", 1000, 25)
 	require.ErrorIs(t, err, service.ErrCommunityConflict)
@@ -177,6 +185,7 @@ func TestCommunityLateMemberEventCannotUndoNewerLeaveInSameSecond(t *testing.T) 
 	communityExpectActiveLock(mock)
 	communityExpectAdmissionAllowed(mock)
 	mock.ExpectQuery(`SELECT .* FROM community_memberships WHERE user_id=\$1 FOR UPDATE`).WithArgs(int64(2)).WillReturnRows(communityTestMember("left", 0, 1000, 26))
+	communityExpectJoinNotBlocked(mock, 2)
 	mock.ExpectRollback()
 	require.ErrorIs(t, r.MarkMembership(context.Background(), 99, -100, "joined", 1000, 25), service.ErrCommunityConflict)
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -190,6 +199,7 @@ func TestCommunityJoinedStateAndRevocationCommitTogether(t *testing.T) {
 	communityExpectActiveLock(mock)
 	communityExpectAdmissionAllowed(mock)
 	mock.ExpectQuery(`SELECT .* FROM community_memberships WHERE user_id=\$1 FOR UPDATE`).WithArgs(int64(2)).WillReturnRows(communityTestMember("pending", 7, 1000, 25))
+	communityExpectJoinNotBlocked(mock, 2)
 	mock.ExpectExec(`UPDATE community_memberships SET status=\$2.*WHERE user_id=\$1`).WithArgs(int64(2), "joined", int64(1000), int64(25)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`UPDATE community_invites SET status='revoke_pending'.*WHERE user_id=\$1 AND status='active'`).WithArgs(int64(2)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
@@ -202,6 +212,7 @@ func TestCommunitySaveInviteDoesNotOverwriteConcurrentJoin(t *testing.T) {
 	mock.ExpectBegin()
 	communityExpectAdmissionLock(mock)
 	communityExpectActiveLock(mock)
+	communityExpectJoinNotBlocked(mock, 2)
 	communityExpectAdmissionAllowed(mock)
 	mock.ExpectExec(`DELETE FROM community_invite_leases l .*l.lease_token=\$3 AND l.lease_until>NOW\(\) AND NOT EXISTS.*m.status='joined' OR m.authorized_invite_id IS NOT NULL`).WithArgs(int64(2), int64(-100), "lease").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectRollback()

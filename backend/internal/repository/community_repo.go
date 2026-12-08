@@ -23,6 +23,7 @@ const communityMemberColumns = `user_id,telegram_user_id,telegram_username,teleg
 const communityChallengeColumns = `id,user_id,bot_id,token_hash,COALESCE(telegram_user_id,0),telegram_username,telegram_name,status,expires_at`
 const communityInviteColumns = `id,user_id,bot_id,COALESCE(telegram_user_id,0),group_chat_id,url,url_hash,expires_at,status,COALESCE(lease_token,''),attempts`
 const communityPaidBalanceRechargeQuery = `SELECT EXISTS (SELECT 1 FROM payment_orders po WHERE po.user_id=$1 AND po.order_type='balance' AND po.paid_at IS NOT NULL AND po.pay_amount>0)`
+const communityJoinBlockedQuery = `SELECT EXISTS (SELECT 1 FROM community_join_restrictions WHERE user_id=$1)`
 
 func scanCommunityMember(row communityScanner) (*service.CommunityMembership, error) {
 	m := &service.CommunityMembership{}
@@ -256,6 +257,9 @@ func (r *communityRepository) SaveInvite(ctx context.Context, i *service.Communi
 		if err := communityLockUser(ctx, tx, i.UserID, true); err != nil {
 			return err
 		}
+		if err := communityCheckJoinBlocked(ctx, tx, i.UserID); err != nil {
+			return err
+		}
 		if err := communityCheckAdmission(ctx, tx, i.UserID, i.TelegramUserID, i.GroupChatID); err != nil {
 			return err
 		}
@@ -302,6 +306,9 @@ func (r *communityRepository) AuthorizeJoin(ctx context.Context, inviteHash stri
 			return err
 		}
 		if err := communityLockUser(ctx, tx, userID, true); err != nil {
+			return err
+		}
+		if err := communityCheckJoinBlocked(ctx, tx, userID); err != nil {
 			return err
 		}
 		if err := communityCheckAdmission(ctx, tx, userID, identity.ID, groupID); err != nil {
@@ -393,6 +400,11 @@ func (r *communityRepository) MarkMembership(ctx context.Context, telegramID, gr
 		if err != nil {
 			return err
 		}
+		if status == "joined" {
+			if err = communityCheckJoinBlocked(ctx, tx, userID); err != nil {
+				return err
+			}
+		}
 		if m.TelegramUserID != telegramID || m.GroupChatID != groupID || eventDate < m.LastEventDate || (eventDate == m.LastEventDate && updateID < m.LastUpdateID) {
 			return service.ErrCommunityConflict
 		}
@@ -428,11 +440,12 @@ const communityMemberListBase = `WITH members AS (
 	COALESCE(m.telegram_user_id,0) AS telegram_user_id,
 	COALESCE(m.telegram_username,'') AS telegram_username,COALESCE(m.telegram_name,'') AS telegram_name,
 	CASE WHEN m.status='banned' OR EXISTS(SELECT 1 FROM community_bans b WHERE b.group_chat_id=$1 AND (b.user_id=u.id OR b.telegram_user_id=m.telegram_user_id)) THEN 'banned' WHEN m.status='joined' THEN 'joined' WHEN inv.expires_at IS NOT NULL THEN 'pending' ELSE COALESCE(m.status,'not_joined') END AS status,
-	m.joined_at,inv.expires_at AS invite_expires_at
+	m.joined_at,inv.expires_at AS invite_expires_at,(restriction.user_id IS NOT NULL) AS join_blocked,COALESCE(restriction.telegram_ban_applied,FALSE) AS telegram_ban_applied
 	FROM users u
+	LEFT JOIN community_join_restrictions restriction ON restriction.user_id=u.id
 	LEFT JOIN community_memberships m ON m.user_id=u.id AND m.group_chat_id=$1
 	LEFT JOIN LATERAL (SELECT i.expires_at FROM community_invites i WHERE i.user_id=u.id AND i.group_chat_id=$1 AND i.bot_id=$2 AND i.status='active' AND i.expires_at>NOW() ORDER BY i.id DESC LIMIT 1) inv ON TRUE
-	WHERE u.deleted_at IS NULL AND ($3='' OR u.id::text=$3 OR u.email ILIKE $4 ESCAPE '\' OR u.username ILIKE $4 ESCAPE '\' OR m.telegram_user_id::text=$3)
+	WHERE u.deleted_at IS NULL AND ($3='' OR u.id::text=$3 OR u.email ILIKE $4 ESCAPE '\' OR u.username ILIKE $4 ESCAPE '\' OR m.telegram_user_id::text=$3 OR m.telegram_name ILIKE $4 ESCAPE '\' OR m.telegram_username ILIKE $4 ESCAPE '\' OR ('@'||m.telegram_username) ILIKE $4 ESCAPE '\')
 ) `
 
 func (r *communityRepository) ListMembers(ctx context.Context, groupID, botID int64, filter service.CommunityMemberFilter) (*service.CommunityMemberPage, error) {
@@ -476,14 +489,14 @@ func (r *communityRepository) ListMembers(ctx context.Context, groupID, botID in
 		page.Total = page.Summary.Total
 	}
 	args = append(args, status, filter.PageSize, int64(filter.Page-1)*int64(filter.PageSize))
-	rows, err := r.db.QueryContext(ctx, communityMemberListBase+`SELECT user_id,email,username,user_status,telegram_user_id,telegram_username,telegram_name,status,joined_at,invite_expires_at FROM members WHERE ($5='all' OR ($5='not_joined' AND status<>'joined') OR status=$5) ORDER BY user_id DESC LIMIT $6 OFFSET $7`, args...)
+	rows, err := r.db.QueryContext(ctx, communityMemberListBase+`SELECT user_id,email,username,user_status,telegram_user_id,telegram_username,telegram_name,status,joined_at,invite_expires_at,join_blocked,telegram_ban_applied FROM members WHERE ($5='all' OR ($5='not_joined' AND status<>'joined') OR status=$5) ORDER BY user_id DESC LIMIT $6 OFFSET $7`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var item service.CommunityMemberItem
-		if err := rows.Scan(&item.UserID, &item.Email, &item.Username, &item.UserStatus, &item.TelegramUserID, &item.TelegramUsername, &item.TelegramName, &item.Status, &item.JoinedAt, &item.InviteExpiresAt); err != nil {
+		if err := rows.Scan(&item.UserID, &item.Email, &item.Username, &item.UserStatus, &item.TelegramUserID, &item.TelegramUsername, &item.TelegramName, &item.Status, &item.JoinedAt, &item.InviteExpiresAt, &item.JoinBlocked, &item.TelegramBanApplied); err != nil {
 			return nil, err
 		}
 		page.Items = append(page.Items, item)

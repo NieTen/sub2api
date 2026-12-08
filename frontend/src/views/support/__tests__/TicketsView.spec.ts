@@ -51,7 +51,7 @@ function render() {
   return wrapper
 }
 
-describe('工单会话视口对齐', () => {
+describe('工单详情切换滚动行为', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.clearAllMocks()
@@ -68,7 +68,7 @@ describe('工单会话视口对齐', () => {
     vi.useRealTimers()
   })
 
-  it('详情尚未返回时不滚动，渲染消息与回复区后才对齐会话', async () => {
+  it('详情返回并渲染后不滚动整个页面', async () => {
     const pending = pendingDetail()
     detailMock.mockReturnValueOnce(pending.promise)
     const wrapper = render()
@@ -78,11 +78,10 @@ describe('工单会话视口对齐', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('合成历史消息')
     expect(wrapper.find('textarea').exists()).toBe(true)
-    expect(scrollMock).toHaveBeenCalledTimes(1)
-    expect(scrollMock).toHaveBeenLastCalledWith({ block: 'start', behavior: 'auto' })
+    expect(scrollMock).not.toHaveBeenCalled()
   })
 
-  it('快速切换 A→B→A 后迟到的旧响应不能滚动新会话', async () => {
+  it('快速切换 A→B→A 后迟到的旧响应不改变页面滚动', async () => {
     const firstA = pendingDetail()
     const secondB = pendingDetail()
     const latestA = pendingDetail()
@@ -102,7 +101,7 @@ describe('工单会话视口对齐', () => {
     latestA.resolve(response(1, '当前 A'))
     await flushPromises()
     expect(wrapper.text()).toContain('当前 A')
-    expect(scrollMock).toHaveBeenCalledTimes(1)
+    expect(scrollMock).not.toHaveBeenCalled()
   })
 
   it('卸载后返回的详情不触发页面滚动', async () => {

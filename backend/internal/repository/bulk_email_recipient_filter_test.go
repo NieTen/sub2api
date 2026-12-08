@@ -34,7 +34,7 @@ func TestBulkEmailSnapshotAppliesBalanceAndPaidOrderConditions(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { _ = db.Close() }()
 			mock.ExpectBegin()
-			mock.ExpectQuery(`INSERT INTO bulk_email_batches.*recipient_filter`).WithArgs(int64(7), "标题", "正文", "[]", 0, sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(int64(1), time.Now(), time.Now()))
+			mock.ExpectQuery(`INSERT INTO bulk_email_batches.*recipient_filter`).WithArgs(int64(7), "标题", "正文", "plain", "[]", 0, sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(int64(1), time.Now(), time.Now()))
 			args := []driver.Value{int64(1), tc.allActive, "{2}", sqlmock.AnyArg()}
 			if tc.filter.BalanceThreshold != nil {
 				args = append(args, threshold)
@@ -65,8 +65,8 @@ func TestBulkEmailStoredFiltersAndLegacyBatchesRemainReadable(t *testing.T) {
 			db, mock, err := sqlmock.New()
 			require.NoError(t, err)
 			defer func() { _ = db.Close() }()
-			columns := []string{"id", "created_by", "subject", "body", "status", "created_at", "updated_at", "image_count", "total", "sent", "failed", "unconfirmed", "recipient_filter", "images"}
-			mock.ExpectQuery(`(?s)SELECT .*b.recipient_filter,b.images FROM bulk_email_batches b WHERE b.id=\$1`).WithArgs(int64(1)).WillReturnRows(sqlmock.NewRows(columns).AddRow(1, 7, "标题", "正文", "draft", time.Now(), time.Now(), 0, 1, 0, 0, 0, raw, `[]`))
+			columns := []string{"id", "created_by", "subject", "body", "body_format", "status", "created_at", "updated_at", "image_count", "total", "sent", "failed", "unconfirmed", "recipient_filter", "images"}
+			mock.ExpectQuery(`(?s)SELECT .*b.recipient_filter,b.images FROM bulk_email_batches b WHERE b.id=\$1`).WithArgs(int64(1)).WillReturnRows(sqlmock.NewRows(columns).AddRow(1, 7, "标题", "正文", "plain", "draft", time.Now(), time.Now(), 0, 1, 0, 0, 0, raw, `[]`))
 			batch, err := NewBulkEmailRepository(db).Get(context.Background(), 1)
 			require.NoError(t, err)
 			if raw == `{}` {
@@ -89,7 +89,7 @@ func TestBulkEmailFilterSnapshotIsStoredWithDraft(t *testing.T) {
 	encoded, err := json.Marshal(filter)
 	require.NoError(t, err)
 	mock.ExpectBegin()
-	mock.ExpectQuery(`INSERT INTO bulk_email_batches.*recipient_filter`).WithArgs(int64(7), "标题", "正文", "[]", 0, string(encoded)).WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(int64(1), time.Now(), time.Now()))
+	mock.ExpectQuery(`INSERT INTO bulk_email_batches.*recipient_filter`).WithArgs(int64(7), "标题", "正文", "plain", "[]", 0, string(encoded)).WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(int64(1), time.Now(), time.Now()))
 	mock.ExpectExec(`(?s)INSERT INTO bulk_email_recipients.*candidate.balance <= 0.*po.paid_at IS NOT NULL`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	require.NoError(t, NewBulkEmailRepository(db).CreateDraft(context.Background(), &service.BulkEmailBatch{CreatedBy: 7, Subject: "标题", Body: "正文", RecipientFilter: filter}, nil, true))

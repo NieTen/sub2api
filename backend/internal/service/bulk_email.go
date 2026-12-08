@@ -23,6 +23,7 @@ type BulkEmailCreateInput struct {
 	RecipientFilter BulkEmailRecipientFilter `json:"recipient_filter"`
 	Subject         string                   `json:"subject"`
 	Body            string                   `json:"body"`
+	BodyFormat      string                   `json:"body_format"`
 	UserIDs         []int64                  `json:"user_ids"`
 	AllActive       bool                     `json:"all_active"`
 	AttachmentIDs   []int64                  `json:"attachment_ids"`
@@ -34,6 +35,7 @@ type BulkEmailBatch struct {
 	CreatedBy          int64                     `json:"created_by"`
 	Subject            string                    `json:"subject"`
 	Body               string                    `json:"body"`
+	BodyFormat         string                    `json:"body_format"`
 	Status             string                    `json:"status"`
 	TotalCount         int64                     `json:"total_count"`
 	SentCount          int64                     `json:"sent_count"`
@@ -101,13 +103,30 @@ func (s *BulkEmailService) Create(ctx context.Context, adminID int64, input Bulk
 		return nil, err
 	}
 	input.Subject, input.Body = strings.TrimSpace(input.Subject), strings.TrimSpace(input.Body)
+	input.BodyFormat = strings.ToLower(strings.TrimSpace(input.BodyFormat))
+	if input.BodyFormat == "" {
+		input.BodyFormat = "plain"
+	}
+	if filter.BalanceCondition != BulkEmailFilterAll || filter.RechargeCondition != BulkEmailFilterAll {
+		input.UserIDs, input.AllActive = nil, true
+	}
 	if adminID <= 0 || input.Subject == "" || !utf8.ValidString(input.Subject) || !utf8.ValidString(input.Body) || len([]rune(input.Subject)) > 200 || strings.ContainsAny(input.Subject, "\r\n\x00") || strings.ContainsRune(input.Body, '\x00') || len(input.Body) > 100000 || (input.Body == "" && len(input.AttachmentIDs) == 0) || len(input.AttachmentIDs) > 4 || len(input.UserIDs) > 10000 || (input.AllActive && len(input.UserIDs) > 0) || (!input.AllActive && len(input.UserIDs) == 0) {
 		return nil, ErrBulkEmailInvalid
+	}
+	if input.BodyFormat != "plain" && input.BodyFormat != "html" {
+		return nil, ErrBulkEmailInvalid
+	}
+	if input.BodyFormat == "html" {
+		cleanBody, textBody, cleanErr := sanitizeBulkEmailHTML(input.Body)
+		if cleanErr != nil || strings.TrimSpace(textBody) == "" {
+			return nil, ErrBulkEmailInvalid
+		}
+		input.Body = cleanBody
 	}
 	if _, err := s.email.GetSMTPConfig(ctx); err != nil {
 		return nil, err
 	}
-	batch := &BulkEmailBatch{CreatedBy: adminID, Subject: input.Subject, Body: input.Body, Status: "draft", Images: []EmailInlineImage{}, RecipientFilter: filter}
+	batch := &BulkEmailBatch{CreatedBy: adminID, Subject: input.Subject, Body: input.Body, BodyFormat: input.BodyFormat, Status: "draft", Images: []EmailInlineImage{}, RecipientFilter: filter}
 	seen := map[int64]bool{}
 	for _, id := range input.AttachmentIDs {
 		if seen[id] {
@@ -234,7 +253,7 @@ func (s *BulkEmailService) process(ctx context.Context) {
 				deliveryCancel()
 				continue
 			}
-			body := supportEmailHTML(batch.Body, batch.Images)
+			body := bulkEmailHTML(batch)
 			err = s.email.SendEmailWithImages(deliveryCtx, item.Email, batch.Subject, body, batch.Images)
 		}
 		deliveryCancel()

@@ -10,14 +10,18 @@ import (
 
 type bulkEmailTestRepository struct {
 	BulkEmailRepository
-	batch    *BulkEmailBatch
-	drafts   int
-	results  []BulkEmailDeliveryResult
-	released []BulkEmailRecipient
+	batch     *BulkEmailBatch
+	drafts    int
+	allActive bool
+	userIDs   []int64
+	results   []BulkEmailDeliveryResult
+	released  []BulkEmailRecipient
 }
 
-func (r *bulkEmailTestRepository) CreateDraft(_ context.Context, batch *BulkEmailBatch, _ []int64, _ bool) error {
+func (r *bulkEmailTestRepository) CreateDraft(_ context.Context, batch *BulkEmailBatch, userIDs []int64, allActive bool) error {
 	r.drafts++
+	r.userIDs = append([]int64(nil), userIDs...)
+	r.allActive = allActive
 	batch.ID = 3
 	batch.TotalCount = 2
 	r.batch = batch

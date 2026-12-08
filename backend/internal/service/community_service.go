@@ -244,6 +244,13 @@ func (s *CommunityService) checkedConfiguration(ctx context.Context) (*Community
 
 // requireCommunityEligibility 只判断成功支付历史，查询失败必须保留原始错误供调用方重试。
 func (s *CommunityService) requireCommunityEligibility(ctx context.Context, c *CommunitySettings, userID int64) error {
+	blocked, err := s.repo.IsJoinBlocked(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		return ErrCommunityJoinBlocked
+	}
 	if !c.RequirePaidRecharge {
 		return nil
 	}
@@ -292,6 +299,9 @@ func (s *CommunityService) Get(ctx context.Context, userID int64) (*CommunitySta
 		return nil, admissionErr
 	}
 	if err = s.requireCommunityEligibility(ctx, c, userID); err != nil {
+		if errors.Is(err, ErrCommunityJoinBlocked) {
+			return &CommunityState{ContactURL: c.ContactURL, Enabled: c.Enabled, RequirePaidRecharge: c.RequirePaidRecharge, JoinBlocked: true}, nil
+		}
 		if errors.Is(err, ErrCommunityVIPRequired) {
 			return &CommunityState{ContactURL: c.ContactURL, RequirePaidRecharge: true, Banned: errors.Is(admissionErr, ErrCommunityBanned)}, nil
 		}

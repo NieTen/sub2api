@@ -11,6 +11,7 @@ export default {
   support: {
     title: '我的工单', adminTitle: '工单管理', description: '查看回复、补充问题和图片。',
     adminDescription: '集中处理来自网页和 Telegram 的工单消息。',
+    autoCloseHint: '连续超过 7 天无任何回复的工单将自动关闭；用户或客服回复后重新计时。',
     newTicket: '新建工单', subject: '工单主题', subjectPlaceholder: '简要描述您遇到的问题',
     content: '消息内容', contentPlaceholder: '请描述问题、发生时间和相关信息，可直接粘贴图片。',
     allStatus: '全部状态', open: '处理中', closed: '已关闭', noTickets: '暂无工单',
@@ -45,7 +46,17 @@ export default {
   bulkMail: {
     title: '批量邮件', description: '选择收件人、确认邮件内容后发送，并跟踪每位用户的投递结果。',
     new: '撰写邮件', history: '发送记录', subject: '邮件主题', body: '邮件正文',
-    bodyHint: '使用纯文本编写，所附图片会显示在邮件中。', recipients: '收件人',
+    bodyHint: '支持富文本排版和模板，图片会显示在正文下方。预览实时更新，实际外观可能随收件邮箱略有变化。', recipients: '收件人',
+    editor: {
+      templates: '内置模板', applyTemplate: '应用模板', styles: { classic: '简约商务', announcement: '蓝色公告', warm: '暖色问候', newsletter: '紫色简报' },
+      replaceHint: '应用模板将替换当前正文，已添加图片会保留。', replace: '替换正文',
+      toolbar: '正文格式', bold: '加粗', italic: '斜体', underline: '下划线', heading: '标题', paragraph: '正文', bullets: '项目列表', numbered: '编号列表',
+      alignLeft: '左对齐', alignCenter: '居中', clearFormat: '清除格式', undo: '撤销', redo: '重做', color: '文字颜色', link: '链接', linkUrl: '链接地址', insertLink: '插入链接',
+      invalidLink: '请输入完整的 http://、https:// 或 mailto: 链接。', placeholder: '在此撰写邮件，或应用上方模板开始编辑…',
+      preview: '实时预览', previewHint: '随正文和图片自动更新', previewEmpty: '编辑正文或添加图片后，即可在此预览。', characterCount: '{count} 字',
+      tooLong: '邮件正文过长，请精简内容后重试。', templateHeading: '致我们的用户', templateGreeting: '您好，感谢您一直以来的支持！',
+      templateMessage: '在这里填写本次通知的主要内容。您可以使用工具栏调整格式，添加重点事项或相关链接。', templateClosing: '如需帮助，请通过工单与我们联系。祝您使用愉快！'
+    },
     selectedUsers: '选择用户', allActive: '全部启用用户', allActiveHint: '创建草稿时保存符合条件的启用用户列表，确认前会显示实际收件人数。',
     searchUsers: '搜索邮箱或用户名', selectedCount: '已选择 {count} 位用户', noUsers: '未找到启用用户',
     filters: {

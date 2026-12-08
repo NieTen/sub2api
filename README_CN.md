@@ -22,16 +22,17 @@
 
 
 
-git clone https://github.com/DeanZFC/sub2api-overdraft.git
-cd sub2api-overdraft/deploy
+```
+git clone https://github.com/NieTen/sub2api.git
+cd sub2api/deploy
 cp .env.example .env
 chmod 600 .env
 # 编辑 .env，至少设置 POSTGRES_PASSWORD、JWT_SECRET 和 TOTP_ENCRYPTION_KEY
 mkdir -p data postgres_data redis_data
 docker compose \
   -f docker-compose.local.yml \
-  -f docker-compose.overdraft.yml \
   up -d --build
+```
 
 
 ## ⚠️ 重要提醒

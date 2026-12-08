@@ -8,7 +8,8 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const updateCacheKey = "update:latest"
+// 按发布仓库隔离更新缓存，避免切换到当前项目后继续使用原项目的发布信息。
+const updateCacheKey = "update:latest:NieTen/sub2api"
 
 type updateCache struct {
 	rdb *redis.Client

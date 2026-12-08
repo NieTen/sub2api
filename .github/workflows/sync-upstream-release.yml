@@ -1,0 +1,242 @@
+name: 同步上游并发布
+
+on:
+  schedule:
+    # GitHub Actions 使用 UTC；每天北京时间 10:23 检查一次。
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: '指定上游正式版本标签；留空时自动使用最新 Release'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+  packages: write
+
+concurrency:
+  group: sync-upstream-release
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPOSITORY: Wei-Shaw/sub2api
+  UPSTREAM_URL: https://github.com/Wei-Shaw/sub2api.git
+
+jobs:
+  sync-build-release:
+    name: 合并、验证并触发发布
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: 检出当前主分支
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: 配置 Git 提交身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 检查上游版本并准备合并
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+
+          upstream_tag="${REQUESTED_UPSTREAM_TAG}"
+          if [ -z "${upstream_tag}" ]; then
+            upstream_tag="$(
+              curl --fail --silent --show-error --location \
+                -H "Accept: application/vnd.github+json" \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "https://api.github.com/repos/${UPSTREAM_REPOSITORY}/releases/latest" \
+                | jq -r '.tag_name // empty'
+            )"
+          fi
+
+          if ! [[ "${upstream_tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::无法识别上游版本标签：${upstream_tag}"
+            exit 1
+          fi
+
+          git remote add upstream "${UPSTREAM_URL}"
+          git fetch --force --tags upstream
+
+          if ! git rev-parse --verify --quiet "refs/tags/${upstream_tag}^{commit}" >/dev/null; then
+            echo "::error::上游仓库不存在标签 ${upstream_tag}"
+            exit 1
+          fi
+
+          synced_tag="$(tr -d '\r\n' < .github/upstream-version 2>/dev/null || true)"
+          fork_tag="$(tr -d '\r\n' < .github/fork-version 2>/dev/null || true)"
+
+          if [ "${synced_tag}" = "${upstream_tag}" ] && [ -n "${fork_tag}" ]; then
+            release_status="$(
+              curl --silent --output /dev/null --write-out '%{http_code}' --location \
+                -H "Accept: application/vnd.github+json" \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${fork_tag}"
+            )"
+
+            if [ "${release_status}" = "200" ]; then
+              echo "上游 ${upstream_tag} 已同步，发布 ${fork_tag} 也已存在。"
+              echo "should_release=false" >> "${GITHUB_OUTPUT}"
+              echo "### 无需更新" >> "${GITHUB_STEP_SUMMARY}"
+              echo "上游版本 **${upstream_tag}** 已同步并发布为 **${fork_tag}**。" >> "${GITHUB_STEP_SUMMARY}"
+              exit 0
+            fi
+
+            if ! git rev-parse --verify --quiet "refs/tags/${fork_tag}^{commit}" >/dev/null; then
+              current_version="$(tr -d '\r\n' < backend/cmd/server/VERSION 2>/dev/null || true)"
+              if [ "${current_version}" != "${fork_tag#v}" ] || \
+                ! git merge-base --is-ancestor "refs/tags/${upstream_tag}^{commit}" HEAD; then
+                echo "::error::记录的分支版本标签 ${fork_tag} 不存在，且当前提交无法安全重建该标签"
+                exit 1
+              fi
+              echo "发布标签 ${fork_tag} 缺失，将在当前已验证的提交上重建。"
+            fi
+
+            echo "上游代码已经同步，但 Release 尚不存在，将重新触发发布。"
+            echo "should_release=true" >> "${GITHUB_OUTPUT}"
+            echo "source_changed=false" >> "${GITHUB_OUTPUT}"
+            echo "upstream_tag=${upstream_tag}" >> "${GITHUB_OUTPUT}"
+            echo "release_tag=${fork_tag}" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          if ! git merge --no-ff --no-commit "refs/tags/${upstream_tag}"; then
+            conflict_files="$(git diff --name-only --diff-filter=U)"
+            {
+              echo "### 上游合并失败"
+              echo
+              echo "目标版本：**${upstream_tag}**"
+              echo
+              echo "以下文件需要人工解决冲突："
+              echo '```text'
+              echo "${conflict_files}"
+              echo '```'
+            } >> "${GITHUB_STEP_SUMMARY}"
+            git merge --abort || true
+            echo "::error::合并 ${upstream_tag} 时发生冲突，未修改远程分支"
+            exit 1
+          fi
+
+          release_tag="${upstream_tag}.1"
+
+          if git ls-remote --exit-code --tags origin "refs/tags/${release_tag}" >/dev/null 2>&1; then
+            echo "::error::发布标签 ${release_tag} 已存在，请重新运行工作流"
+            git merge --abort || true
+            exit 1
+          fi
+
+          printf '%s\n' "${upstream_tag}" > .github/upstream-version
+          printf '%s\n' "${release_tag}" > .github/fork-version
+          printf '%s\n' "${release_tag#v}" > backend/cmd/server/VERSION
+          git add --all
+
+          echo "should_release=true" >> "${GITHUB_OUTPUT}"
+          echo "source_changed=true" >> "${GITHUB_OUTPUT}"
+          echo "upstream_tag=${upstream_tag}" >> "${GITHUB_OUTPUT}"
+          echo "release_tag=${release_tag}" >> "${GITHUB_OUTPUT}"
+
+      - name: 安装 Go
+        if: steps.prepare.outputs.should_release == 'true' && steps.prepare.outputs.source_changed == 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          check-latest: false
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: 执行后端单元测试
+        if: steps.prepare.outputs.should_release == 'true' && steps.prepare.outputs.source_changed == 'true'
+        working-directory: backend
+        run: make test-unit
+
+      - name: 安装 pnpm
+        if: steps.prepare.outputs.should_release == 'true' && steps.prepare.outputs.source_changed == 'true'
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - name: 安装 Node.js
+        if: steps.prepare.outputs.should_release == 'true' && steps.prepare.outputs.source_changed == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: 安装前端依赖
+        if: steps.prepare.outputs.should_release == 'true' && steps.prepare.outputs.source_changed == 'true'
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: 检查并构建前端
+        if: steps.prepare.outputs.should_release == 'true' && steps.prepare.outputs.source_changed == 'true'
+        working-directory: frontend
+        run: |
+          pnpm run typecheck
+          pnpm run build
+
+      - name: 推送合并结果
+        if: steps.prepare.outputs.should_release == 'true' && steps.prepare.outputs.source_changed == 'true'
+        env:
+          UPSTREAM_TAG: ${{ steps.prepare.outputs.upstream_tag }}
+          RELEASE_TAG: ${{ steps.prepare.outputs.release_tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+
+          git commit -m "chore: 同步上游 ${UPSTREAM_TAG} 并准备发布 ${RELEASE_TAG}"
+          git push origin "HEAD:${DEFAULT_BRANCH}"
+
+      - name: 确保发布标签存在
+        if: steps.prepare.outputs.should_release == 'true'
+        env:
+          UPSTREAM_TAG: ${{ steps.prepare.outputs.upstream_tag }}
+          RELEASE_TAG: ${{ steps.prepare.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+
+          if git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "发布标签 ${RELEASE_TAG} 已存在。"
+            exit 0
+          fi
+
+          if ! git rev-parse --verify --quiet "refs/tags/${RELEASE_TAG}^{commit}" >/dev/null; then
+            git tag --annotate "${RELEASE_TAG}" \
+              --message "基于上游 ${UPSTREAM_TAG} 合并并自动构建"
+          fi
+          git push origin "refs/tags/${RELEASE_TAG}"
+
+      - name: 触发现有 Release 工作流
+        if: steps.prepare.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.prepare.outputs.release_tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          gh workflow run release.yml \
+            --repo "${GITHUB_REPOSITORY}" \
+            --ref "${DEFAULT_BRANCH}" \
+            --field "tag=${RELEASE_TAG}" \
+            --field "simple_release=false"
+
+          {
+            echo "### 已触发发布"
+            echo
+            echo "分支版本：**${RELEASE_TAG}**"
+            echo
+            echo "Release 工作流已经进入队列；它会生成可供在线更新使用的二进制包和容器镜像。"
+          } >> "${GITHUB_STEP_SUMMARY}"

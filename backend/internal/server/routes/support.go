@@ -23,6 +23,10 @@ func registerSupportTicketRoutes(group *gin.RouterGroup, h *handler.Handlers, ad
 func registerSupportAdminRoutes(group *gin.RouterGroup, h *handler.Handlers) {
 	group.GET("/community/settings", h.Community.GetSettings)
 	group.GET("/community/members", h.Community.ListMembers)
+	group.GET("/community/members/:id", h.Community.GetMember)
+	group.DELETE("/community/members/:id/binding", h.Community.UnbindMember)
+	group.PUT("/community/members/:id/access", h.Community.SetMemberBlock)
+	group.GET("/community/activities", h.Community.ListActivities)
 	group.POST("/community/members/:id/unbind", h.Community.Unbind)
 	group.GET("/community/messages", h.Community.ChatMessages)
 	group.POST("/community/messages", h.Community.SendChatMessage)

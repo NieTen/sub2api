@@ -106,7 +106,7 @@ func (r *communityRepository) GetChatPerson(ctx context.Context, group, id int64
 	}
 	seen := err == nil
 	m := &service.CommunityMemberItem{}
-	err = r.db.QueryRowContext(ctx, `SELECT m.user_id,u.email,u.username,u.status,m.telegram_user_id,m.telegram_username,m.telegram_name,m.status,m.joined_at FROM community_memberships m JOIN users u ON u.id=m.user_id AND u.deleted_at IS NULL WHERE m.group_chat_id=$1 AND m.telegram_user_id=$2`, group, id).Scan(&m.UserID, &m.Email, &m.Username, &m.UserStatus, &m.TelegramUserID, &m.TelegramUsername, &m.TelegramName, &m.Status, &m.JoinedAt)
+	err = r.db.QueryRowContext(ctx, `SELECT m.user_id,u.email,u.username,u.status,m.telegram_user_id,m.telegram_username,m.telegram_name,m.status,m.joined_at,EXISTS(SELECT 1 FROM community_join_restrictions restriction WHERE restriction.user_id=m.user_id) FROM community_memberships m JOIN users u ON u.id=m.user_id AND u.deleted_at IS NULL WHERE m.group_chat_id=$1 AND m.telegram_user_id=$2`, group, id).Scan(&m.UserID, &m.Email, &m.Username, &m.UserStatus, &m.TelegramUserID, &m.TelegramUsername, &m.TelegramName, &m.Status, &m.JoinedAt, &m.JoinBlocked)
 	if err == nil {
 		p.Member = m
 		if !seen {

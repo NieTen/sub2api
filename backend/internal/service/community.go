@@ -15,6 +15,7 @@ var (
 	ErrCommunityBusy         = infraerrors.Conflict("COMMUNITY_BUSY", "邀请链接正在生成，请稍后重试")
 	ErrCommunityVIPRequired  = infraerrors.Forbidden("COMMUNITY_VIP_REQUIRED", "仅成功支付过余额充值订单的用户可加入此群")
 	ErrCommunityBanned       = infraerrors.Forbidden("COMMUNITY_BANNED", "已被管理员移出社群，禁止重新加入")
+	ErrCommunityJoinBlocked  = infraerrors.Forbidden("COMMUNITY_JOIN_BLOCKED", "已被管理员禁止再次加入社群")
 	ErrCommunityForbidden    = infraerrors.Forbidden("COMMUNITY_FORBIDDEN", "仅管理员可以审核解除社群绑定")
 	ErrCommunityUnbindTicket = infraerrors.BadRequest("COMMUNITY_UNBIND_TICKET", "请提供该用户提交且尚未用于解除绑定的有效工单")
 )
@@ -84,6 +85,7 @@ type CommunityState struct {
 	ContactURL          string               `json:"contact_url"`
 	Enabled             bool                 `json:"enabled"`
 	Banned              bool                 `json:"banned"`
+	JoinBlocked         bool                 `json:"join_blocked"`
 	GroupName           string               `json:"group_name"`
 	BotUsername         string               `json:"bot_username"`
 	Membership          *CommunityMembership `json:"membership"`
@@ -106,16 +108,22 @@ type CommunityMemberFilter struct {
 	Status   string
 }
 type CommunityMemberItem struct {
-	UserID           int64      `json:"user_id"`
-	Email            string     `json:"email"`
-	Username         string     `json:"username"`
-	UserStatus       string     `json:"user_status"`
-	TelegramUserID   int64      `json:"telegram_user_id,omitempty"`
-	TelegramUsername string     `json:"telegram_username"`
-	TelegramName     string     `json:"telegram_name"`
-	Status           string     `json:"status"`
-	JoinedAt         *time.Time `json:"joined_at,omitempty"`
-	InviteExpiresAt  *time.Time `json:"invite_expires_at,omitempty"`
+	UserID             int64      `json:"user_id"`
+	Email              string     `json:"email"`
+	Username           string     `json:"username"`
+	UserStatus         string     `json:"user_status"`
+	TelegramUserID     int64      `json:"telegram_user_id,omitempty"`
+	TelegramUsername   string     `json:"telegram_username"`
+	TelegramName       string     `json:"telegram_name"`
+	Status             string     `json:"status"`
+	JoinedAt           *time.Time `json:"joined_at,omitempty"`
+	InviteExpiresAt    *time.Time `json:"invite_expires_at,omitempty"`
+	JoinBlocked        bool       `json:"join_blocked"`
+	TelegramBanApplied bool       `json:"-"`
+}
+type CommunityMemberAccess struct {
+	UserID      int64 `json:"user_id"`
+	JoinBlocked bool  `json:"join_blocked"`
 }
 type CommunityMemberSummary struct {
 	Total     int64 `json:"total"`
@@ -131,6 +139,30 @@ type CommunityMemberPage struct {
 	Page     int                    `json:"page"`
 	PageSize int                    `json:"page_size"`
 	Summary  CommunityMemberSummary `json:"summary"`
+}
+type CommunityActivity struct {
+	ID               int64     `json:"id"`
+	UserID           int64     `json:"user_id,omitempty"`
+	TelegramUserID   int64     `json:"telegram_user_id"`
+	TelegramUsername string    `json:"telegram_username"`
+	TelegramName     string    `json:"telegram_name"`
+	EventType        string    `json:"event_type"`
+	Text             string    `json:"text"`
+	CreatedAt        time.Time `json:"created_at"`
+	BotID            int64     `json:"-"`
+	UpdateID         int64     `json:"-"`
+	GroupChatID      int64     `json:"-"`
+}
+type CommunityActivityFilter struct {
+	Page     int
+	PageSize int
+	UserID   int64
+}
+type CommunityActivityPage struct {
+	Items    []CommunityActivity `json:"items"`
+	Total    int64               `json:"total"`
+	Page     int                 `json:"page"`
+	PageSize int                 `json:"page_size"`
 }
 
 type CommunityUnbindResult struct {
@@ -150,8 +182,16 @@ type CommunityRepository interface {
 	RecordMemberRemoval(ctx context.Context, telegramID, groupID, eventDate, updateID, actorID int64, banned bool) error
 	Unbind(ctx context.Context, adminID, userID, ticketID int64) (*CommunityUnbindResult, error)
 	HasPaidBalanceRecharge(ctx context.Context, userID int64) (bool, error)
+	IsJoinBlocked(ctx context.Context, userID int64) (bool, error)
+	SetJoinBlocked(ctx context.Context, userID int64, blocked bool) error
+	SetJoinRestrictionTelegramBan(ctx context.Context, userID int64, applied bool) error
+	RecordActivity(ctx context.Context, activity CommunityActivity) error
+	ListActivities(ctx context.Context, groupID, botID int64, filter CommunityActivityFilter) (*CommunityActivityPage, error)
 	GetState(ctx context.Context, userID int64) (*CommunityMembership, *CommunityChallenge, *CommunityInvite, error)
 	ListMembers(ctx context.Context, groupID, botID int64, filter CommunityMemberFilter) (*CommunityMemberPage, error)
+	GetMember(ctx context.Context, groupID, botID, userID int64) (*CommunityMemberItem, error)
+	UnbindMember(ctx context.Context, userID int64) error
+	RecordCommunityKick(ctx context.Context, telegramID, groupID int64, at time.Time) error
 	CreateChallenge(ctx context.Context, challenge *CommunityChallenge) error
 	ClaimChallenge(ctx context.Context, tokenHash string, botID int64, identity CommunityTelegramIdentity) (*CommunityChallenge, error)
 	ConfirmChallenge(ctx context.Context, userID int64, challengeID string, telegramID, groupID, botID int64) (*CommunityMembership, error)

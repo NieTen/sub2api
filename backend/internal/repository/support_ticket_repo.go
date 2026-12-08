@@ -342,6 +342,7 @@ func (r *supportTicketRepository) FailNotification(ctx context.Context, id int64
 	return supportLeaseResult(result, err)
 }
 
+
 func supportLeaseResult(result sql.Result, err error) error {
 	if err != nil {
 		return err

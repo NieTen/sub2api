@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -17,6 +18,10 @@ type CommunityOperations interface {
 	GetSettings(context.Context) (*service.CommunitySettings, error)
 	UpdateSettings(context.Context, service.CommunitySettings) (*service.CommunitySettings, error)
 	ListMembers(context.Context, service.CommunityMemberFilter) (*service.CommunityMemberPage, error)
+	GetMember(context.Context, int64) (*service.CommunityMemberItem, error)
+	UnbindMember(context.Context, int64) error
+	SetMemberBlock(context.Context, int64, bool) (*service.CommunityMemberAccess, error)
+	ListActivities(context.Context, service.CommunityActivityFilter) (*service.CommunityActivityPage, error)
 }
 
 type CommunityHandler struct {
@@ -82,6 +87,71 @@ func (h *CommunityHandler) ListMembers(c *gin.Context) {
 	result, err := h.community.ListMembers(c.Request.Context(), service.CommunityMemberFilter{
 		Page: page, PageSize: pageSize, Search: c.Query("search"), Status: c.Query("status"),
 	})
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, result)
+	}
+}
+
+type communityMemberAccessInput struct {
+	JoinBlocked *bool `json:"join_blocked"`
+}
+
+func (h *CommunityHandler) GetMember(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	userID, ok := supportRequestID(c)
+	if !ok {
+		return
+	}
+	member, err := h.community.GetMember(c.Request.Context(), userID)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, member)
+	}
+}
+
+func (h *CommunityHandler) UnbindMember(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	userID, ok := supportRequestID(c)
+	if !ok {
+		return
+	}
+	if !response.ErrorFrom(c, h.community.UnbindMember(c.Request.Context(), userID)) {
+		response.Success(c, gin.H{"user_id": userID})
+	}
+}
+
+func (h *CommunityHandler) SetMemberBlock(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	userID, ok := supportRequestID(c)
+	if !ok {
+		return
+	}
+	var input communityMemberAccessInput
+	if !supportBindJSON(c, &input) {
+		return
+	}
+	if input.JoinBlocked == nil {
+		response.ErrorFrom(c, service.ErrCommunityInvalid)
+		return
+	}
+	access, err := h.community.SetMemberBlock(c.Request.Context(), userID, *input.JoinBlocked)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, access)
+	}
+}
+
+func (h *CommunityHandler) ListActivities(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	page, pageSize := response.ParsePagination(c)
+	var userID int64
+	if raw := c.Query("user_id"); raw != "" {
+		var err error
+		userID, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || userID <= 0 {
+			response.ErrorFrom(c, service.ErrCommunityInvalid)
+			return
+		}
+	}
+	result, err := h.community.ListActivities(c.Request.Context(), service.CommunityActivityFilter{Page: page, PageSize: pageSize, UserID: userID})
 	if !response.ErrorFrom(c, err) {
 		response.Success(c, result)
 	}

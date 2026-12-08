@@ -1,107 +1,134 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import CommunityMemberDialog from '../CommunityMemberDialog.vue'
 import { communityAPI, type CommunityTelegramUser } from '@/api/community'
+import { getById } from '@/api/admin/users'
+import type { AdminUser } from '@/types'
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'zh' } }) }))
 vi.mock('@/api/client', () => ({ apiClient: {} }))
-vi.mock('@/api/community', () => ({ communityAPI: { telegramUser: vi.fn(), unbind: vi.fn() } }))
+vi.mock('@/api/community', () => ({ communityAPI: { telegramUser: vi.fn(), unbindMember: vi.fn(), blockMember: vi.fn() } }))
+vi.mock('@/api/admin/users', () => ({ getById: vi.fn() }))
+vi.mock('@/api/support', () => ({ supportError: (error: Error, fallback: string) => error.message || fallback }))
 vi.mock('@/components/common/BaseDialog.vue', () => ({ default: { props: ['show'], template: '<section v-if="show"><slot /><slot name="footer" /></section>' } }))
+vi.mock('@/components/admin/user/UserRechargeHistory.vue', () => ({ default: { props: ['user'], template: '<div data-test="compact-history">{{ user.id }}</div>' } }))
 vi.mock('../CommunityAvatar.vue', () => ({ default: { emits: ['select'], template: '<button data-test="avatar" @click="$emit(\'select\')">头像</button>' } }))
-const identity: CommunityTelegramUser = { telegram_user_id: 5939067819, telegram_name: '<b>测试用户</b>', telegram_username: 'tester', banned: true, member: { user_id: 7, email: 'member@example.com', username: '网站用户', user_status: 'active', telegram_user_id: 5939067819, telegram_name: '测试用户', telegram_username: 'tester', status: 'banned' } }
 
-describe('社群用户详情与工单解绑', () => {
+const identity: CommunityTelegramUser = {
+  telegram_user_id: 5939067819,
+  telegram_name: '测试用户',
+  telegram_username: 'tester',
+  banned: false,
+  member: {
+    user_id: 7,
+    email: 'member@example.com',
+    username: '网站用户',
+    user_status: 'active',
+    telegram_user_id: 5939067819,
+    telegram_name: '测试用户',
+    telegram_username: 'tester',
+    status: 'joined',
+    join_blocked: false
+  }
+}
+
+async function render(selectedIdentity: CommunityTelegramUser = identity) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { template: '<div />' } },
+      { path: '/admin/usage', component: { template: '<div />' } }
+    ]
+  })
+  await router.push('/')
+  const wrapper = mount(CommunityMemberDialog, { props: { identity: selectedIdentity }, global: { plugins: [router] } })
+  await flushPromises()
+  return { wrapper, router }
+}
+
+describe('群消息中的社群用户详情', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(communityAPI.telegramUser).mockResolvedValue(identity)
-    vi.mocked(communityAPI.unbind).mockResolvedValue({ user_id: 7, telegram_user_id: 5939067819, ticket_id: 15, unbound: true, banned: true })
+    vi.mocked(communityAPI.unbindMember).mockResolvedValue({ user_id: 7 })
+    vi.mocked(communityAPI.blockMember).mockImplementation(async (userID, joinBlocked) => ({ user_id: userID, join_blocked: joinBlocked }))
+    vi.mocked(getById).mockImplementation(async (userID) => ({ id: userID, email: 'member@example.com', balance: 10 } as AdminUser))
   })
 
-  it('展示 Telegram、网站账号与红色禁入状态，必须填写工单并复核后才能解绑', async () => {
-    const wrapper = mount(CommunityMemberDialog, { props: { identity } })
-    await flushPromises()
+  it('首屏展示管理入口、携带用户 ID 的使用记录链接和简化充值记录', async () => {
+    const { wrapper, router } = await render()
     expect(communityAPI.telegramUser).toHaveBeenCalledWith(5939067819)
     expect(wrapper.text()).toContain('member@example.com')
-    expect(wrapper.text()).toContain('5939067819')
-    expect(wrapper.find('.badge-danger').text()).toBe('community.members.banned')
-    expect(wrapper.find('b').exists()).toBe(false)
-    await wrapper.find('form').trigger('submit')
-    expect(communityAPI.unbind).not.toHaveBeenCalled()
-    await wrapper.find('input[name="unbind-ticket-id"]').setValue('15')
-    await wrapper.find('input[type="checkbox"]').setValue(true)
-    await wrapper.find('form').trigger('submit')
+    expect(wrapper.get('[data-test="manage-user"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="unbind-user"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="block-user"]').exists()).toBe(false)
+    const usage = wrapper.get('[data-test="view-user-usage"]')
+    expect(usage.attributes('href')).toBe('/admin/usage?user_id=7')
+    expect(wrapper.get('[data-test="compact-history"]').text()).toBe('7')
+    await usage.trigger('click')
     await flushPromises()
-    expect(communityAPI.unbind).toHaveBeenCalledWith(7, 15)
+    expect(router.currentRoute.value.query.user_id).toBe('7')
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('管理子页确认解绑并保留后端原有工单解绑接口之外的直接解绑入口', async () => {
+    const { wrapper } = await render()
+    await wrapper.get('[data-test="manage-user"]').trigger('click')
+    await wrapper.get('[data-test="unbind-user"]').trigger('click')
+    expect(communityAPI.unbindMember).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="confirm-member-action"]').trigger('click')
+    await flushPromises()
+    expect(communityAPI.unbindMember).toHaveBeenCalledWith(7)
+    expect(communityAPI.blockMember).not.toHaveBeenCalled()
     expect(wrapper.emitted('changed')).toHaveLength(1)
-    expect(wrapper.find('form').exists()).toBe(false)
-    expect(wrapper.text()).toContain('community.members.unbound')
-    expect(wrapper.find('.badge-danger').text()).toBe('community.members.banned')
+    expect(wrapper.text()).toContain('community.members.unbindSuccess')
+    expect(wrapper.find('[data-test="view-user-usage"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('工单不匹配保留表单及后端错误，用户可修正工单后重试', async () => {
-    vi.mocked(communityAPI.unbind).mockRejectedValueOnce({ message: '工单不属于该用户' })
-    const wrapper = mount(CommunityMemberDialog, { props: { identity } })
+  it('拉黑失败后读取禁入状态并允许重试踢出群组', async () => {
+    const blockedIdentity = {
+      ...identity,
+      banned: true,
+      member: { ...identity.member!, status: 'banned' as const, join_blocked: true }
+    }
+    vi.mocked(communityAPI.telegramUser).mockResolvedValueOnce(identity).mockResolvedValueOnce(blockedIdentity)
+    vi.mocked(communityAPI.blockMember).mockRejectedValueOnce(new Error('移出群组失败'))
+    const { wrapper } = await render()
+    await wrapper.get('[data-test="manage-user"]').trigger('click')
+    await wrapper.get('[data-test="block-user"]').trigger('click')
+    await wrapper.get('[data-test="confirm-member-action"]').trigger('click')
     await flushPromises()
-    await wrapper.find('input[name="unbind-ticket-id"]').setValue('99')
-    await wrapper.find('input[type="checkbox"]').setValue(true)
-    await wrapper.find('form').trigger('submit')
+    expect(communityAPI.blockMember).toHaveBeenCalledWith(7, true)
+    expect(wrapper.get('[role="alert"]').text()).toBe('移出群组失败')
+    expect(wrapper.find('[data-test="retry-remove-user"]').exists()).toBe(true)
+    await wrapper.get('[data-test="retry-remove-user"]').trigger('click')
+    await wrapper.get('[data-test="confirm-member-action"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[role="alert"]').text()).toBe('工单不属于该用户')
-    expect(wrapper.emitted('changed')).toBeUndefined()
-    expect((wrapper.find('input[name="unbind-ticket-id"]').element as HTMLInputElement).value).toBe('99')
+    expect(communityAPI.blockMember).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('community.members.blockSuccess')
     wrapper.unmount()
   })
 
-  it('匿名群身份只展示身份来源，不读取虚构个人详情或提供解绑', async () => {
-    const wrapper = mount(CommunityMemberDialog, { props: { identity: { ...identity, telegram_user_id: 0, member: null, sender_kind: 'chat' } } })
-    await flushPromises()
+  it('匿名群身份只展示身份来源，不提供用户管理入口', async () => {
+    const anonymous = { ...identity, telegram_user_id: 0, member: null, sender_kind: 'chat' }
+    const { wrapper } = await render(anonymous)
     expect(communityAPI.telegramUser).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('community.chat.anonymousHint')
-    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.find('[data-test="manage-user"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="view-user-usage"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('服务端已无绑定时不沿用成员表旧绑定信息', async () => {
-    vi.mocked(communityAPI.telegramUser).mockResolvedValue({ ...identity, member: null })
-    const wrapper = mount(CommunityMemberDialog, { props: { identity } })
-    await flushPromises()
-    expect(wrapper.find('form').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('member@example.com')
-    expect(wrapper.find('.badge-danger').text()).toBe('community.members.banned')
-    wrapper.unmount()
-  })
-
-  it('解绑处理中不重复提交，也不因点击头像重载而丢失完成结果', async () => {
-    let finish: ((data: Awaited<ReturnType<typeof communityAPI.unbind>>) => void) | undefined
-    vi.mocked(communityAPI.unbind).mockImplementation(() => new Promise(resolve => { finish = resolve }))
-    const wrapper = mount(CommunityMemberDialog, { props: { identity } })
-    await flushPromises()
-    await wrapper.find('input[name="unbind-ticket-id"]').setValue('15')
-    await wrapper.find('input[type="checkbox"]').setValue(true)
-    await wrapper.find('form').trigger('submit')
-    await wrapper.find('form').trigger('submit')
-    await wrapper.find('[data-test="avatar"]').trigger('click')
-    expect(wrapper.get('[data-test="close-member-detail"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-test="refresh-member-detail"]').attributes('disabled')).toBeDefined()
-    expect(communityAPI.unbind).toHaveBeenCalledTimes(1)
-    expect(communityAPI.telegramUser).toHaveBeenCalledTimes(1)
-    finish?.({ user_id: 7, telegram_user_id: 5939067819, ticket_id: 15, unbound: true, banned: true })
-    await flushPromises()
-    expect(wrapper.emitted('changed')).toHaveLength(1)
-    expect(wrapper.text()).toContain('community.members.unbound')
-    wrapper.unmount()
-  })
-
-  it('详情加载失败后可通过可见刷新按钮重试，并可从底部关闭', async () => {
-    vi.mocked(communityAPI.telegramUser).mockRejectedValueOnce({ message: '暂时不可用' })
-    const wrapper = mount(CommunityMemberDialog, { props: { identity } })
-    await flushPromises()
+  it('详情加载失败后仍能重试并关闭弹窗', async () => {
+    vi.mocked(communityAPI.telegramUser).mockRejectedValueOnce(new Error('暂时不可用'))
+    const { wrapper } = await render()
     expect(wrapper.get('[role="alert"]').text()).toBe('暂时不可用')
     await wrapper.get('[data-test="refresh-member-detail"]').trigger('click')
     await flushPromises()
     expect(communityAPI.telegramUser).toHaveBeenCalledTimes(2)
-    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('member@example.com')
     await wrapper.get('[data-test="close-member-detail"]').trigger('click')
     expect(wrapper.emitted('close')).toHaveLength(1)

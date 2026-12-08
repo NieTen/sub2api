@@ -123,4 +123,5 @@ type SupportTicketRepository interface {
 	SaveNotificationReceipt(ctx context.Context, notificationID int64, key string) error
 	SaveTelegramMapping(ctx context.Context, chatID, messageID, ticketID int64) error
 	FindTelegramTicket(ctx context.Context, chatID, messageID int64) (int64, error)
+	CloseInactiveTickets(ctx context.Context, cutoff time.Time, limit int) (int64, error)
 }

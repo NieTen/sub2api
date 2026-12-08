@@ -43,7 +43,7 @@ export default {
     saved: 'Support and community settings saved', saving: 'Saving and validating…', saveFailed: 'Could not save. Check your settings and try again.',
     members: {
       title: 'Community members', description: 'Review website users, group membership and linked Telegram accounts.',
-      search: 'Search user ID, email, username or Telegram ID', all: 'All statuses', total: 'Website users',
+      search: 'Search email, account, Telegram name, username or ID', all: 'All statuses', total: 'Website users',
       joined: 'Joined', not_joined: 'Not joined', pending: 'Waiting to join', left: 'Left',
       banned: 'Removed', noReentry: 'Rejoining blocked', bannedHint: 'An administrator removed this user from the group. Rejoining is blocked, and unlinking does not remove the ban.',
       summaryHint: 'Counts cover all users matching the search and are not affected by the status filter. Not joined includes users without invitations, users waiting to join, users who left and users who were removed.',
@@ -51,9 +51,22 @@ export default {
       joinedAt: 'First joined at', inviteExpires: 'Invitation expires', notBound: 'Not linked', active: 'Active', disabled: 'Disabled',
       empty: 'No matching users', emptyHint: 'Try another search or status filter.', loadFailed: 'Could not load community members. Please try again.',
       openDetail: 'View details for {name}', detail: 'Community user details', detailFailed: 'Could not load user details. Click the avatar to retry.', botAccount: 'Bot account',
-      unbindTitle: 'Unlink through a support ticket', unbindHint: 'Only process an unlink request submitted by this website user. They can link another Telegram account afterwards. Existing bans remain in effect.',
-      ticketID: 'This user’s support ticket ID', ticketPlaceholder: 'Enter the verified ticket number', unbindConfirm: 'I verified the requester and the linked account, and confirm unlinking.',
-      unbind: 'Unlink account', unbinding: 'Unlinking…', unbound: 'Account unlinked. The user can verify and link another account. Existing bans remain in effect.', unbindFailed: 'Could not unlink the account. Check the ticket and user details, then retry.'
+      manageUser: 'Unlink / block user', viewUsage: 'View user usage', backToUser: 'Back to user details',
+      rechargeHistory: 'Recharge & adjustments', rechargeFailed: 'Could not load recharge history. Please retry.', retry: 'Retry', historyFailed: 'Could not load account details. Please retry.',
+      unbindTitle: 'Unlink Telegram account', unbindHint: 'Unlinking clears the Telegram identity and unused invitations. Existing group access restrictions remain in effect.',
+      unbind: 'Unlink account', unbinding: 'Unlinking…', unbound: 'Account unlinked. The user can link a Telegram account again.', unbindSuccess: 'Telegram account unlinked.',
+      blacklist: 'Block user', unblacklist: 'Unblock user', retryRemove: 'Retry group removal', blocked: 'Blocked', allowed: 'Allowed to join',
+      blacklistHint: 'Blocking prevents this website account from requesting another invitation and removes the user from the Telegram group.',
+      unbindConfirmDetail: 'Unlink this user’s Telegram account? They can link again afterwards.',
+      blockConfirmDetail: 'Block and remove this user? The account will be unable to request another invitation.',
+      unblockConfirmDetail: 'Unblock this user? This does not automatically add them back to the group.',
+      blockSuccess: 'User blocked and removed from the group.', unblockSuccess: 'User unblocked.', actionFailed: 'The operation did not complete. Please retry.',
+      refreshAfterActionFailed: 'The operation completed, but the latest membership could not be loaded. Please refresh.'
+    },
+    activity: {
+      title: 'Group activity', description: 'Recent member joins, pinned messages and group conversations, newest first.',
+      empty: 'No group activity yet', loadFailed: 'Could not load group activity. Please retry.',
+      joined: 'Joined the group', pinned: 'Pinned', text: 'Group message', left: 'Left the group', other: 'Group event'
     },
     chat: {
       title: 'Group messages', description: 'Only administrators can view group messages received by the bot. Refreshes automatically and supports older records. Messages the bot never received cannot be recovered.',

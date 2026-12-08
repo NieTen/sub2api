@@ -58,6 +58,7 @@ export interface CommunityMember {
   telegram_user_id?: number
   telegram_username: string
   telegram_name: string
+  join_blocked?: boolean
   status: CommunityMemberStatus
   joined_at?: string
   invite_expires_at?: string
@@ -107,6 +108,17 @@ export interface CommunityChatPage {
   latest_id: number
 }
 
+export interface CommunityEvent {
+  id: number
+  user_id: number
+  telegram_user_id: number
+  telegram_name: string
+  telegram_username: string
+  event_type: 'joined' | 'pinned' | 'text' | 'left' | 'other'
+  text: string
+  created_at: string
+}
+
 const avatarCache = new Map<number, { expires: number; blob: Promise<Blob> }>()
 
 async function readCommunityBlob(path: string): Promise<Blob> {
@@ -144,6 +156,15 @@ export const communityAPI = {
   async telegramUser(id: number) {
     return (await apiClient.get<CommunityTelegramUser>(`/admin/community/telegram-users/${id}`)).data
   },
+  async member(userID: number) {
+    return (await apiClient.get<CommunityMember>(`/admin/community/members/${userID}`)).data
+  },
+  async unbindMember(userID: number) {
+    return (await apiClient.delete<{ user_id: number }>(`/admin/community/members/${userID}/binding`)).data
+  },
+  async blockMember(userID: number, joinBlocked: boolean) {
+    return (await apiClient.put<{ user_id: number; join_blocked: boolean }>(`/admin/community/members/${userID}/access`, { join_blocked: joinBlocked }, { timeout: 60000 })).data
+  },
   async unbind(userID: number, ticketID: number) {
     return (await apiClient.post<{ user_id: number; telegram_user_id: number; ticket_id: number; unbound: boolean; banned: boolean }>(`/admin/community/members/${userID}/unbind`, { ticket_id: ticketID })).data
   },
@@ -157,6 +178,10 @@ export const communityAPI = {
   },
   async messages(params: { before_id?: number; after_id?: number; limit?: number } = {}) {
     return (await apiClient.get<CommunityChatPage>('/admin/community/messages', { params: { limit: 50, ...params } })).data
+  },
+  async events(userID?: number, limit = 50) {
+    const page = Math.max(1, Math.ceil(limit / 20))
+    return (await apiClient.get<{ items: CommunityEvent[]; total: number }>('/admin/community/activities', { params: { page, page_size: limit, user_id: userID } })).data
   },
   async sendMessage(text: string, clientRequestID: string) {
     return (await apiClient.post<CommunityChatMessage>('/admin/community/messages', { text, client_request_id: clientRequestID }, { timeout: 60000 })).data
