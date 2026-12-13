@@ -218,6 +218,8 @@ export default {
     contentModeration: '内容审计',
     promptAudit: '提示词审计',
     auditLogs: '操作日志',
+    communicationCenter: '沟通与社群',
+    subscriptionAndCodes: '订阅与卡券',
   },
 
   // Auth

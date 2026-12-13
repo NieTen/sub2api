@@ -15,6 +15,7 @@ const { appStore, authStore, adminSettingsStore, onboardingStore, batchImageAcce
           model_plaza_enabled: true,
           subscription_enabled: true,
           payment_enabled: true,
+          risk_control_enabled: false,
           custom_menu_items: [
             {
               id: 'toolbox',
@@ -52,6 +53,7 @@ const { appStore, authStore, adminSettingsStore, onboardingStore, batchImageAcce
         isCurrentStep: vi.fn(() => false),
         nextStep: vi.fn(),
         setReplayCallback: vi.fn(),
+        getDriverInstance: vi.fn((): object | null => null),
       },
       batchImageAccess: {
         canUseBatchImage: {
@@ -109,6 +111,8 @@ describe('AppSidebar 普通用户参考布局', () => {
     adminSettingsStore.fetch.mockClear()
     onboardingStore.isCurrentStep.mockClear()
     onboardingStore.nextStep.mockClear()
+    onboardingStore.getDriverInstance.mockReset().mockReturnValue(null)
+    appStore.toggleSidebar.mockClear()
     authStore.isAdmin = false
     authStore.isSimpleMode = false
     route.path = '/dashboard'
@@ -122,6 +126,7 @@ describe('AppSidebar 普通用户参考布局', () => {
       model_plaza_enabled: true,
       subscription_enabled: true,
       payment_enabled: true,
+      risk_control_enabled: false,
       custom_menu_items: [
         {
           id: 'toolbox',
@@ -240,7 +245,7 @@ describe('AppSidebar 普通用户参考布局', () => {
     expect(groupLinks.every((link) => link.classes().includes('sidebar-link-collapsed'))).toBe(true)
   })
 
-  it('管理员仍使用原有菜单及个人账户入口', () => {
+  it('管理员的个人账户入口收进“我的账户”分组，点击后展开原有入口', async () => {
     authStore.isAdmin = true
     const wrapper = mount(AppSidebar, {
       global: {
@@ -252,11 +257,156 @@ describe('AppSidebar 普通用户参考布局', () => {
     })
 
     expect(wrapper.find('.sidebar-user-section').exists()).toBe(false)
-    expect(wrapper.get('.sidebar-section-title-text').text()).toBe('nav.myAccount')
-    const links = wrapper.findAllComponents(RouterLinkStub)
+    const toggle = wrapper.get('[data-sidebar-group-toggle="/__my-account"]')
+    expect(toggle.text()).toContain('nav.myAccount')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.findAllComponents(RouterLinkStub).some((link) => link.props('to') === '/profile')).toBe(false)
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    const links = wrapper.get('[data-sidebar-section="personal"]').findAllComponents(RouterLinkStub)
     expect(links.some((link) => link.props('to') === '/subscriptions')).toBe(true)
     expect(links.some((link) => link.props('to') === '/redeem')).toBe(true)
     expect(links.find((link) => link.props('to') === '/purchase')?.text()).toBe('nav.buySubscription')
+    expect(links.find((link) => link.props('to') === '/keys')?.attributes('data-tour')).toBe('sidebar-my-keys')
+
+    await toggle.trigger('click')
+    expect(wrapper.get('[data-sidebar-section="personal"]').findAllComponents(RouterLinkStub)).toHaveLength(0)
+  })
+
+  it('管理员菜单默认收起低频分组，只保留高频入口和分组标题', () => {
+    authStore.isAdmin = true
+    route.path = '/admin/dashboard'
+    const wrapper = mount(AppSidebar, {
+      global: { stubs: { RouterLink: RouterLinkStub, VersionBadge: true } },
+    })
+
+    const adminSection = wrapper.get('[data-sidebar-section="admin"]')
+    expect(adminSection.findAllComponents(RouterLinkStub).map((link) => link.props('to'))).toEqual([
+      '/admin/dashboard', '/admin/ops', '/admin/users', '/admin/groups', '/admin/accounts', '/admin/usage', '/admin/settings',
+    ])
+    const toggles = wrapper.findAll('[data-sidebar-group-toggle]')
+    expect(toggles.map((node) => node.attributes('data-sidebar-group-toggle'))).toEqual([
+      '/admin/channels',
+      '/admin/security-audit',
+      '/admin/subscription-codes',
+      '/admin/orders',
+      '/admin/affiliates',
+      '/admin/communication-center',
+      '/__my-account',
+    ])
+    expect(toggles.every((node) => node.attributes('aria-expanded') === 'false')).toBe(true)
+    expect(wrapper.find('[data-sidebar-group-children]').exists()).toBe(false)
+    expect(wrapper.get('#sidebar-group-manage').exists()).toBe(true)
+    expect(wrapper.get('#sidebar-channel-manage').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['/admin/orders/plans', '/admin/orders', ['/admin/orders/plans']],
+    ['/admin/orders', '/admin/orders', ['/admin/orders']],
+    ['/admin/tickets/3', '/admin/communication-center', ['/admin/tickets']],
+    ['/admin/proxies', '/admin/channels', ['/admin/proxies']],
+    ['/admin/audit-logs', '/admin/security-audit', ['/admin/audit-logs']],
+    ['/admin/redeem', '/admin/subscription-codes', ['/admin/redeem']],
+  ])('访问 %s 时只展开所在分组 %s 并高亮最具体的子菜单', (path, group, active) => {
+    authStore.isAdmin = true
+    route.path = path
+    const wrapper = mount(AppSidebar, {
+      global: { stubs: { RouterLink: RouterLinkStub, VersionBadge: true } },
+    })
+
+    expect(wrapper.findAll('[data-sidebar-group-children]').map((node) => node.attributes('data-sidebar-group-children'))).toEqual([group])
+    const links = wrapper.findAllComponents(RouterLinkStub)
+    expect(links.filter((link) => link.classes().includes('sidebar-link-active')).map((link) => link.props('to'))).toEqual(active)
+    // 展开后分组标题不再重复高亮。
+    expect(wrapper.get(`[data-sidebar-group-toggle="${group}"]`).classes()).not.toContain('sidebar-link-active')
+    wrapper.unmount()
+  })
+
+  it('点击分组标题可展开和收起，即使当前页面位于该分组内', async () => {
+    authStore.isAdmin = true
+    route.path = '/admin/proxies'
+    const wrapper = mount(AppSidebar, {
+      global: { stubs: { RouterLink: RouterLinkStub, VersionBadge: true } },
+    })
+
+    const channels = wrapper.get('[data-sidebar-group-toggle="/admin/channels"]')
+    expect(wrapper.get('[data-sidebar-group-children="/admin/channels"]').findAllComponents(RouterLinkStub).map((link) => link.props('to'))).toEqual([
+      '/admin/channels/pricing', '/admin/channels/monitor', '/admin/model-detection', '/admin/proxies',
+    ])
+    await channels.trigger('click')
+    expect(wrapper.find('[data-sidebar-group-children="/admin/channels"]').exists()).toBe(false)
+    expect(channels.classes()).toContain('sidebar-link-active')
+
+    const community = wrapper.get('[data-sidebar-group-toggle="/admin/communication-center"]')
+    await community.trigger('click')
+    expect(wrapper.get('[data-sidebar-group-children="/admin/communication-center"]').findAllComponents(RouterLinkStub).map((link) => link.props('to'))).toEqual([
+      '/admin/announcements', '/admin/communications', '/admin/tickets', '/admin/bulk-emails', '/admin/community/settings', '/admin/community/members',
+    ])
+    expect(routerPush).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('侧栏折叠时点击分组图标会展开侧栏，保证分组内入口可达', async () => {
+    authStore.isAdmin = true
+    appStore.sidebarCollapsed = true
+    route.path = '/admin/tickets'
+    const wrapper = mount(AppSidebar, {
+      global: { stubs: { RouterLink: RouterLinkStub, VersionBadge: true } },
+    })
+
+    const toggle = wrapper.get('[data-sidebar-group-toggle="/admin/communication-center"]')
+    expect(toggle.attributes('title')).toBe('nav.communicationCenter')
+    expect(toggle.classes()).toContain('sidebar-link-active')
+    await toggle.trigger('click')
+    expect(appStore.toggleSidebar).toHaveBeenCalledOnce()
+    expect(routerPush).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('新手引导进行中时“我的账户”保持展开，确保 API 密钥入口可被高亮', () => {
+    authStore.isAdmin = true
+    route.path = '/admin/accounts'
+    onboardingStore.getDriverInstance.mockReturnValue({})
+    const wrapper = mount(AppSidebar, {
+      global: { stubs: { RouterLink: RouterLinkStub, VersionBadge: true } },
+    })
+
+    expect(wrapper.get('[data-sidebar-group-toggle="/__my-account"]').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('[data-tour="sidebar-my-keys"]').exists()).toBe(true)
+    expect(wrapper.find('[data-sidebar-group-children="/admin/channels"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('子项被开关和简易模式全部隐藏时不显示空分组', async () => {
+    authStore.isAdmin = true
+    authStore.isSimpleMode = true
+    route.path = '/admin/dashboard'
+    const wrapper = mount(AppSidebar, {
+      global: { stubs: { RouterLink: RouterLinkStub, VersionBadge: true } },
+    })
+
+    expect(wrapper.findAll('[data-sidebar-group-toggle]').map((node) => node.attributes('data-sidebar-group-toggle'))).toEqual([
+      '/admin/channels', '/admin/communication-center',
+    ])
+    await wrapper.get('[data-sidebar-group-toggle="/admin/channels"]').trigger('click')
+    expect(wrapper.get('[data-sidebar-group-children="/admin/channels"]').findAllComponents(RouterLinkStub).map((link) => link.props('to'))).toEqual([
+      '/admin/model-detection', '/admin/proxies',
+    ])
+    expect(wrapper.find('[data-sidebar-section="personal"]').exists()).toBe(false)
+    expect(wrapper.find('[data-tour="sidebar-my-keys"]').exists()).toBe(true)
+    wrapper.unmount()
+
+    appStore.cachedPublicSettings.risk_control_enabled = true
+    const withRisk = mount(AppSidebar, {
+      global: { stubs: { RouterLink: RouterLinkStub, VersionBadge: true } },
+    })
+    await withRisk.get('[data-sidebar-group-toggle="/admin/security-audit"]').trigger('click')
+    expect(withRisk.get('[data-sidebar-group-children="/admin/security-audit"]').findAllComponents(RouterLinkStub).map((link) => link.props('to'))).toEqual([
+      '/admin/risk-control', '/admin/prompt-audit',
+    ])
+    withRisk.unmount()
   })
 
   it.each(['', 'guide', 'classic'])('仪表盘 %s 内容视图保留原菜单、名称和高亮', (view) => {

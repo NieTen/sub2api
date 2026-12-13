@@ -33,24 +33,32 @@
     <nav ref="sidebarNavRef" class="sidebar-nav scrollbar-hide">
       <!-- Admin View: Admin menu first, then personal menu -->
       <template v-if="isAdmin">
-        <!-- Admin Section -->
-        <div class="sidebar-section">
-          <template v-for="item in adminNavItems" :key="item.path">
+        <!-- 管理菜单在前，“我的账户”作为独立分区；两者都用可折叠分组收纳低频入口。 -->
+        <div
+          v-for="section in adminSections"
+          :key="section.key"
+          class="sidebar-section"
+          :class="{ 'sidebar-personal-section border-t border-gray-100 pt-3 dark:border-dark-800': section.key === 'personal' }"
+          :data-sidebar-section="section.key"
+        >
+          <template v-for="item in section.items" :key="item.path">
             <!-- Collapsible group (has children) -->
             <template v-if="item.children?.length">
               <button
                 type="button"
                 class="sidebar-link mb-1 w-full"
                 :class="{
-                  'sidebar-link-active': isGroupActive(item) && !isGroupExpanded(item),
+                  'sidebar-link-active': isGroupActive(item) && (sidebarCollapsed || !isGroupExpanded(item)),
                   'sidebar-link-collapsed': sidebarCollapsed
                 }"
                 :title="sidebarCollapsed ? item.label : undefined"
+                :aria-expanded="!sidebarCollapsed && isGroupExpanded(item) ? 'true' : 'false'"
+                :data-sidebar-group-toggle="item.path"
                 @click="handleGroupClick(item)"
               >
                 <component :is="item.icon" class="h-5 w-5 flex-shrink-0" />
                 <span
-                  class="sidebar-label sidebar-label-flex"
+                  class="sidebar-label sidebar-label-flex flex-1"
                   :class="{ 'sidebar-label-collapsed': sidebarCollapsed }"
                   :aria-hidden="sidebarCollapsed ? 'true' : 'false'"
                 >
@@ -62,17 +70,24 @@
                 </span>
               </button>
               <!-- Children -->
-              <div v-if="!sidebarCollapsed && isGroupExpanded(item)" class="mb-1 ml-4 border-l border-gray-200 pl-2 dark:border-dark-600">
+              <div
+                v-if="!sidebarCollapsed && isGroupExpanded(item)"
+                class="mb-1 ml-4 border-l border-gray-200 pl-2 dark:border-dark-600"
+                :data-sidebar-group-children="item.path"
+              >
                 <router-link
                   v-for="child in item.children"
                   :key="child.path"
                   :to="child.path"
                   class="sidebar-link mb-0.5 py-1.5 text-sm"
-                  :class="{ 'sidebar-link-active': route.path === child.path }"
+                  :class="{ 'sidebar-link-active': isChildActive(item, child) }"
+                  :id="sidebarElementIds[child.path]"
+                  :data-tour="child.path === '/keys' ? 'sidebar-my-keys' : undefined"
                   @click="handleMenuItemClick(child.path)"
                 >
-                  <component :is="child.icon" class="h-4 w-4 flex-shrink-0" />
-                  <span>{{ child.label }}</span>
+                  <span v-if="child.iconSvg" class="h-4 w-4 flex-shrink-0 sidebar-svg-icon sidebar-svg-icon-sm" v-html="sanitizeSvg(child.iconSvg)"></span>
+                  <component v-else :is="child.icon" class="h-4 w-4 flex-shrink-0" />
+                  <span class="sidebar-label">{{ child.label }}</span>
                 </router-link>
               </div>
             </template>
@@ -83,15 +98,8 @@
               class="sidebar-link mb-1"
               :class="{ 'sidebar-link-active': isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
               :title="sidebarCollapsed ? item.label : undefined"
-              :id="
-                item.path === '/admin/accounts'
-                  ? 'sidebar-channel-manage'
-                  : item.path === '/admin/groups'
-                    ? 'sidebar-group-manage'
-                    : item.path === '/admin/redeem'
-                      ? 'sidebar-wallet'
-                      : undefined
-              "
+              :id="sidebarElementIds[item.path]"
+              :data-tour="item.path === '/keys' ? 'sidebar-my-keys' : undefined"
               @click="handleMenuItemClick(item.path)"
             >
               <span v-if="item.iconSvg" class="h-5 w-5 flex-shrink-0 sidebar-svg-icon" v-html="sanitizeSvg(item.iconSvg)"></span>
@@ -99,30 +107,6 @@
               <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ item.label }}</span>
             </router-link>
           </template>
-        </div>
-
-        <!-- Personal Section for Admin (hidden in simple mode) -->
-        <div v-if="!authStore.isSimpleMode" class="sidebar-section">
-          <div class="sidebar-section-title" :class="{ 'sidebar-section-title-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">
-            <span class="sidebar-section-title-text" :class="{ 'sidebar-section-title-text-collapsed': sidebarCollapsed }">
-              {{ t('nav.myAccount') }}
-            </span>
-          </div>
-
-          <router-link
-            v-for="item in personalNavItems"
-            :key="item.path"
-            :to="item.path"
-            class="sidebar-link mb-1"
-            :class="{ 'sidebar-link-active': isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
-            :title="sidebarCollapsed ? item.label : undefined"
-            :data-tour="item.path === '/keys' ? 'sidebar-my-keys' : undefined"
-            @click="handleMenuItemClick(item.path)"
-          >
-            <span v-if="item.iconSvg" class="h-5 w-5 flex-shrink-0 sidebar-svg-icon" v-html="sanitizeSvg(item.iconSvg)"></span>
-            <component v-else :is="item.icon" class="h-5 w-5 flex-shrink-0" />
-            <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ item.label }}</span>
-          </router-link>
         </div>
       </template>
 
@@ -236,14 +220,17 @@ interface SidebarSection {
   items: NavItem[]
 }
 
-// applyFeatureFlags 递归过滤掉 featureFlag() === false 的节点（含子节点）。
-// 使用 `!== false` 宽容语义：undefined（设置未加载）或 true 都视为显示。
-function applyFeatureFlags(items: NavItem[]): NavItem[] {
+// filterNavItems 递归过滤菜单：featureFlag() === false 或简易模式下 hideInSimpleMode 的节点被移除。
+// featureFlag 使用 `!== false` 宽容语义：undefined（设置未加载）或 true 都视为显示。
+// 分组的子项被全部过滤后，分组本身也不再展示，避免出现点开为空的分组。
+function filterNavItems(items: NavItem[], simpleMode: boolean): NavItem[] {
   const out: NavItem[] = []
   for (const item of items) {
     if (item.featureFlag && item.featureFlag() === false) continue
+    if (simpleMode && item.hideInSimpleMode) continue
     if (item.children) {
-      out.push({ ...item, children: applyFeatureFlags(item.children) })
+      const children = filterNavItems(item.children, simpleMode)
+      if (children.length > 0) out.push({ ...item, children })
     } else {
       out.push(item)
     }
@@ -494,6 +481,18 @@ const ServerIcon = {
 
 const PluginIcon = {
   render: () => h(Icon, { name: 'cube' })
+}
+
+const ChatBubbleIcon = {
+  render: () => h(Icon, { name: 'chatBubble' })
+}
+
+const BeakerIcon = {
+  render: () => h(Icon, { name: 'beaker' })
+}
+
+const UserCircleIcon = {
+  render: () => h(Icon, { name: 'userCircle' })
 }
 
 const MCPIcon = {
@@ -767,10 +766,9 @@ function buildSelfNavItems(withDashboard: boolean, customItems: CustomMenuItem[]
   return items
 }
 
-// finalizeNav 合并三重过滤：featureFlag 过滤 + simple 模式过滤。
+// finalizeNav 合并 featureFlag 过滤与 simple 模式过滤。
 function finalizeNav(items: NavItem[]): NavItem[] {
-  const visible = applyFeatureFlags(items)
-  return authStore.isSimpleMode ? visible.filter(item => !item.hideInSimpleMode) : visible
+  return filterNavItems(items, authStore.isSimpleMode)
 }
 
 // Custom menu items filtered by visibility
@@ -846,59 +844,49 @@ const userNavSections = computed((): SidebarSection[] => {
 })
 
 // Admin navigation items
+// 高频入口（仪表盘、用户、分组、账号、使用记录、系统设置）保留在顶层，其余按业务归入可折叠分组。
+// 分组管理与账号管理是新手引导的高亮目标，必须保持顶层可见。
 const adminNavItems = computed((): NavItem[] => {
   const baseItems: NavItem[] = [
     { path: '/admin/dashboard', label: t('nav.dashboard'), icon: DashboardIcon },
     { path: '/admin/ops', label: t('nav.ops'), icon: ChartIcon, featureFlag: flagOpsMonitoring },
     { path: '/admin/users', label: t('nav.users'), icon: UsersIcon, hideInSimpleMode: true },
     { path: '/admin/groups', label: t('nav.groups'), icon: FolderIcon },
+    { path: '/admin/accounts', label: t('nav.accounts'), icon: GlobeIcon },
     {
       path: '/admin/channels',
       label: t('nav.channelManagement'),
       icon: ChannelIcon,
-      hideInSimpleMode: true,
       expandOnly: true,
       children: [
-        { path: '/admin/channels/pricing', label: t('nav.channelPricing'), icon: PriceTagIcon },
-        { path: '/admin/channels/monitor', label: t('nav.channelMonitor'), icon: SignalIcon, featureFlag: flagChannelMonitor },
+        { path: '/admin/channels/pricing', label: t('nav.channelPricing'), icon: PriceTagIcon, hideInSimpleMode: true },
+        { path: '/admin/channels/monitor', label: t('nav.channelMonitor'), icon: SignalIcon, hideInSimpleMode: true, featureFlag: flagChannelMonitor },
+        { path: '/admin/model-detection', label: t('modelDetection.title'), icon: BeakerIcon },
+        { path: '/admin/proxies', label: t('nav.proxies'), icon: ServerIcon },
       ],
     },
-    // 「仅充值」站点连管理端的「订阅管理」入口也一并收起（路由本身不拦截）。
-    { path: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
-    { path: '/admin/accounts', label: t('nav.accounts'), icon: GlobeIcon },
-    { path: '/admin/model-detection', label: t('modelDetection.title'), icon: SignalIcon },
-    { path: '/admin/plugins', label: t('nav.plugins'), icon: PluginIcon, featureFlag: flagPluginManagement },
-    { path: '/admin/announcements', label: t('nav.announcements'), icon: BellIcon },
-    { path: '/admin/communications', label: t('communications.title'), icon: BellIcon },
-    { path: '/admin/tickets', label: t('communications.tickets'), icon: TicketIcon },
-    { path: '/admin/bulk-emails', label: t('communications.mail'), icon: OrderListIcon },
-    { path: '/admin/community/settings', label: t('communications.community'), icon: UsersIcon },
-    { path: '/admin/community/members', label: t('communications.members'), icon: KeyIcon },
-    { path: '/admin/proxies', label: t('nav.proxies'), icon: ServerIcon },
     {
       path: '/admin/security-audit',
       label: t('nav.securityAudit'),
       icon: ShieldIcon,
       expandOnly: true,
-      featureFlag: flagRiskControl,
       children: [
-        { path: '/admin/risk-control', label: t('nav.contentModeration'), icon: ShieldIcon },
-        { path: '/admin/prompt-audit', label: t('nav.promptAudit'), icon: ShieldIcon },
+        { path: '/admin/risk-control', label: t('nav.contentModeration'), icon: ShieldIcon, featureFlag: flagRiskControl },
+        { path: '/admin/prompt-audit', label: t('nav.promptAudit'), icon: ShieldIcon, featureFlag: flagRiskControl },
+        { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: OrderListIcon, hideInSimpleMode: true },
       ],
     },
-    { path: '/admin/redeem', label: t('nav.redeemCodes'), icon: TicketIcon, hideInSimpleMode: true },
-    { path: '/admin/promo-codes', label: t('nav.promoCodes'), icon: GiftIcon, hideInSimpleMode: true },
     {
-      path: '/admin/affiliates',
-      label: t('nav.affiliateManagement'),
-      icon: UsersIcon,
+      path: '/admin/subscription-codes',
+      label: t('nav.subscriptionAndCodes'),
+      icon: GiftIcon,
       hideInSimpleMode: true,
       expandOnly: true,
-      featureFlag: flagAffiliate,
       children: [
-        { path: '/admin/affiliates/invites', label: t('nav.affiliateInviteRecords'), icon: UsersIcon },
-        { path: '/admin/affiliates/rebates', label: t('nav.affiliateRebateRecords'), icon: OrderIcon },
-        { path: '/admin/affiliates/transfers', label: t('nav.affiliateTransferRecords'), icon: CreditCardIcon },
+        // 「仅充值」站点连管理端的「订阅管理」入口也一并收起（路由本身不拦截）。
+        { path: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCardIcon, featureFlag: flagSubscription },
+        { path: '/admin/redeem', label: t('nav.redeemCodes'), icon: TicketIcon },
+        { path: '/admin/promo-codes', label: t('nav.promoCodes'), icon: GiftIcon },
       ],
     },
     {
@@ -914,22 +902,43 @@ const adminNavItems = computed((): NavItem[] => {
         { path: '/admin/orders/plans', label: t('nav.paymentPlans'), icon: CreditCardIcon },
       ],
     },
+    {
+      path: '/admin/affiliates',
+      label: t('nav.affiliateManagement'),
+      icon: UsersIcon,
+      hideInSimpleMode: true,
+      expandOnly: true,
+      featureFlag: flagAffiliate,
+      children: [
+        { path: '/admin/affiliates/invites', label: t('nav.affiliateInviteRecords'), icon: UsersIcon },
+        { path: '/admin/affiliates/rebates', label: t('nav.affiliateRebateRecords'), icon: OrderIcon },
+        { path: '/admin/affiliates/transfers', label: t('nav.affiliateTransferRecords'), icon: CreditCardIcon },
+      ],
+    },
+    {
+      path: '/admin/communication-center',
+      label: t('nav.communicationCenter'),
+      icon: ChatBubbleIcon,
+      expandOnly: true,
+      children: [
+        { path: '/admin/announcements', label: t('nav.announcements'), icon: BellIcon },
+        { path: '/admin/communications', label: t('communications.title'), icon: BellIcon },
+        { path: '/admin/tickets', label: t('communications.tickets'), icon: TicketIcon },
+        { path: '/admin/bulk-emails', label: t('communications.mail'), icon: OrderListIcon },
+        { path: '/admin/community/settings', label: t('communications.community'), icon: UsersIcon },
+        { path: '/admin/community/members', label: t('communications.members'), icon: KeyIcon },
+      ],
+    },
     { path: '/admin/usage', label: t('nav.usage'), icon: ChartIcon },
-    { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: ShieldIcon, hideInSimpleMode: true }
+    { path: '/admin/plugins', label: t('nav.plugins'), icon: PluginIcon, featureFlag: flagPluginManagement },
   ]
 
-  const visible = applyFeatureFlags(baseItems)
+  const visible = filterNavItems(baseItems, authStore.isSimpleMode)
 
-  // 简单模式下，在系统设置前插入 API密钥
+  // 简单模式下，在系统设置前插入 API密钥（hideInSimpleMode 已由 filterNavItems 递归处理）
   if (authStore.isSimpleMode) {
-    const filtered = visible.filter(item => !item.hideInSimpleMode)
-    filtered.push({ path: '/keys', label: t('nav.apiKeys'), icon: KeyIcon })
-    if (flagMCP()) filtered.push({ path: '/settings/mcp', label: t('mcp.title'), icon: MCPIcon })
-    filtered.push({ path: '/admin/settings', label: t('nav.settings'), icon: CogIcon })
-    for (const cm of customMenuItemsForAdmin.value) {
-      filtered.push({ path: `/custom/${cm.id}`, label: cm.label, icon: null, iconSvg: cm.icon_svg })
-    }
-    return filtered
+    visible.push({ path: '/keys', label: t('nav.apiKeys'), icon: KeyIcon })
+    if (flagMCP()) visible.push({ path: '/settings/mcp', label: t('mcp.title'), icon: MCPIcon })
   }
 
   visible.push({ path: '/admin/settings', label: t('nav.settings'), icon: CogIcon })
@@ -938,6 +947,36 @@ const adminNavItems = computed((): NavItem[] => {
   }
   return visible
 })
+
+// 管理员的“我的账户”入口较多，整体收进一个分组；简易模式下不展示该分区。
+const PERSONAL_GROUP_KEY = '/__my-account'
+const adminSections = computed((): SidebarSection[] => {
+  const sections: SidebarSection[] = [{ key: 'admin', title: '', items: adminNavItems.value }]
+  if (!authStore.isSimpleMode && personalNavItems.value.length > 0) {
+    sections.push({
+      key: 'personal',
+      title: t('nav.myAccount'),
+      items: [{
+        path: PERSONAL_GROUP_KEY,
+        label: t('nav.myAccount'),
+        icon: UserCircleIcon,
+        expandOnly: true,
+        children: personalNavItems.value,
+      }],
+    })
+  }
+  return sections
+})
+
+// 新手引导依赖的 DOM 锚点。
+const sidebarElementIds: Record<string, string> = {
+  '/admin/accounts': 'sidebar-channel-manage',
+  '/admin/groups': 'sidebar-group-manage',
+  '/admin/redeem': 'sidebar-wallet',
+}
+// 引导进行中时，包含这些入口的分组保持展开，确保高亮目标存在。
+const tourTargetPaths = new Set(['/keys', ...Object.keys(sidebarElementIds)])
+const tourActive = computed(() => onboardingStore.getDriverInstance() !== null)
 
 function toggleSidebar() {
   appStore.toggleSidebar()
@@ -982,10 +1021,20 @@ function isActive(path: string): boolean {
 
 function isGroupActive(item: NavItem): boolean {
   if (!item.children) return false
-  return item.children.some(child => route.path === child.path)
+  return item.children.some(child => isChildActive(item, child))
+}
+
+/**
+ * 子菜单按路径前缀匹配，以覆盖详情页（如 /admin/tickets/3）；
+ * 兄弟项路径互相嵌套时（如 /admin/orders 与 /admin/orders/plans）只高亮最具体的一项。
+ */
+function isChildActive(group: NavItem, child: NavItem): boolean {
+  if (!isActive(child.path)) return false
+  return !group.children?.some(other => other !== child && other.path.length > child.path.length && isActive(other.path))
 }
 
 function isGroupExpanded(item: NavItem): boolean {
+  if (tourActive.value && item.children?.some(child => tourTargetPaths.has(child.path))) return true
   const override = groupExpandOverrides.value.get(item.path)
   if (override !== undefined) return override
   return isGroupActive(item)
@@ -997,13 +1046,18 @@ function toggleGroup(item: NavItem) {
 
 /**
  * Click handler for collapsible parent items.
- * - When sidebar is collapsed: do nothing (children are not visible).
+ * - When sidebar is collapsed: children are not visible, so expand the sidebar
+ *   and open the clicked group to keep grouped entries reachable.
  * - When `expandOnly` is true: only toggle expand state.
- * - Otherwise (default, e.g. /admin/orders): navigate to the parent path
- *   (router-link semantics) and ensure the group is expanded.
+ * - Otherwise: navigate to the parent path (router-link semantics) and ensure
+ *   the group is expanded.
  */
 function handleGroupClick(item: NavItem) {
-  if (sidebarCollapsed.value) return
+  if (sidebarCollapsed.value) {
+    appStore.toggleSidebar()
+    groupExpandOverrides.value.set(item.path, true)
+    return
+  }
   if (item.expandOnly) {
     toggleGroup(item)
     return
@@ -1165,52 +1219,6 @@ onBeforeUnmount(() => {
   padding-right: 0.875rem;
 }
 
-.sidebar-section-title {
-  position: relative;
-  display: flex;
-  align-items: center;
-  min-height: 1.25rem;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.sidebar-section-title-text {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition:
-    opacity 0.16s ease,
-    transform 0.16s ease;
-}
-
-.sidebar-section-title::after {
-  content: '';
-  position: absolute;
-  left: 0.75rem;
-  right: 0.75rem;
-  top: 50%;
-  height: 1px;
-  background: rgb(229 231 235);
-  opacity: 0;
-  transform: translateY(-50%);
-  transition: opacity 0.18s ease;
-}
-
-.dark .sidebar-section-title::after {
-  background: rgb(55 65 81);
-}
-
-.sidebar-section-title-text-collapsed {
-  opacity: 0;
-  transform: translateX(-4px);
-}
-
-.sidebar-section-title-collapsed::after {
-  opacity: 1;
-  transition-delay: 0.08s;
-}
-
 .sidebar-label {
   display: block;
   min-width: 0;
@@ -1247,5 +1255,11 @@ onBeforeUnmount(() => {
   display: block;
   width: 1.25rem;
   height: 1.25rem;
+}
+
+/* 分组子菜单中的自定义图标与其他子项图标同尺寸 */
+.sidebar-svg-icon-sm :deep(svg) {
+  width: 1rem;
+  height: 1rem;
 }
 </style>

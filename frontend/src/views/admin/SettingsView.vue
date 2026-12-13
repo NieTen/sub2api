@@ -6733,7 +6733,7 @@
             </div>
           </div>
 
-          <HomeModelsEditor />
+          <!-- 首页模型与价格只在独立的 models 标签页挂载，避免两份草稿互相覆盖。 -->
 
           <!-- Custom Menu Items -->
           <div class="card">

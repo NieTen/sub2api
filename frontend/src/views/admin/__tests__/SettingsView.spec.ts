@@ -796,6 +796,26 @@ describe("admin SettingsView payment visible method controls", () => {
     );
   });
 
+  it("mounts the home models editor only once, inside the dedicated models tab", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+
+    // 两份编辑器会各自持有草稿，后保存的一份会覆盖另一份的修改。
+    const editors = wrapper.findAllComponents({ name: "HomeModelsEditor" });
+    expect(editors).toHaveLength(1);
+    expect(editors[0].element.parentElement?.getAttribute("style")).toContain("display: none");
+
+    const modelsTabButton = wrapper
+      .findAll("button")
+      .find((node) => node.text().includes("admin.settings.tabs.models"));
+    expect(modelsTabButton).toBeDefined();
+    await modelsTabButton?.trigger("click");
+    await flushPromises();
+
+    expect(editors[0].element.parentElement?.getAttribute("style") ?? "").not.toContain("display: none");
+    wrapper.unmount();
+  });
+
   it("renders panel rate limit card and saves settings", async () => {
     getPanelRateLimitSettings.mockClear();
     updatePanelRateLimitSettings.mockClear();

@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { VueDraggable } from 'vue-draggable-plus'
 import HomeModelsEditor from '../HomeModelsEditor.vue'
 import type { HomeModel, HomeTextModel } from '@/api/admin/homeModels'
 
@@ -54,6 +55,17 @@ async function mountEditor(models: HomeModel[] = [textModel()]) {
   return wrapper
 }
 
+/** 已加载的模型默认折叠，只显示名称、厂商和类别；修改价格前需先点击“编辑”展开。 */
+async function expandRows(wrapper: VueWrapper) {
+  for (const button of wrapper.findAll('[data-testid="edit-model"]')) {
+    if (button.attributes('aria-expanded') !== 'true') await button.trigger('click')
+  }
+}
+
+function rowNames(wrapper: VueWrapper) {
+  return wrapper.findAll('[data-testid="model-name"]').map(node => node.text())
+}
+
 describe('首页模型与价格编辑器', () => {
   beforeEach(() => {
     getHomeModels.mockReset()
@@ -68,6 +80,7 @@ describe('首页模型与价格编辑器', () => {
 
     expect(wrapper.text()).toContain('USD / 百万 tokens')
     expect(wrapper.text()).toContain('实际调用费用以渠道和分组计费设置为准')
+    await expandRows(wrapper)
     await wrapper.get('[data-field="input"]').setValue('0')
     await wrapper.get('[data-field="output"]').setValue('0')
     await wrapper.get('[data-field="cachedInput"]').setValue('')
@@ -87,6 +100,7 @@ describe('首页模型与价格编辑器', () => {
         resolutionPrices: { '1K': 0.09999999999999999, '2K': 0.19999999999999998, '4K': 0.049999999999999996 },
       },
     ])
+    await expandRows(wrapper)
     const rows = wrapper.findAll('[data-testid="model-row"]')
 
     expect(['input', 'output', 'cachedInput', 'flexInput'].map(field => fieldValue(rows[0], field))).toEqual(['0.1', '0.2', '0.05', ''])
@@ -116,6 +130,7 @@ describe('首页模型与价格编辑器', () => {
     ])
     await wrapper.get('[data-testid="sync-prices"]').trigger('click')
     await flushPromises()
+    await expandRows(wrapper)
     const rows = wrapper.findAll('[data-testid="model-row"]')
 
     expect(['input', 'output', 'cachedInput'].map(field => fieldValue(rows[0], field))).toEqual(['0.1', '0.2', '0.05'])
@@ -134,6 +149,7 @@ describe('首页模型与价格编辑器', () => {
     const wrapper = await mountEditor([{
       ...textModel(), input: 0.000000125, output: 0.1234567890123, cachedInput: 0, flexInput: null,
     }])
+    await expandRows(wrapper)
     expect(Number(fieldValue(wrapper, 'input'))).toBe(0.000000125)
     expect(fieldValue(wrapper, 'output')).toBe('0.1234567890123')
     expect(fieldValue(wrapper, 'cachedInput')).toBe('0')
@@ -147,6 +163,9 @@ describe('首页模型与价格编辑器', () => {
     expect(saveHomeModels).toHaveBeenCalledWith([{
       ...textModel(), input: 0.1234567890123, output: 0.000000125, cachedInput: 0, flexInput: null,
     }])
+    // 保存成功后列表恢复折叠，重新展开查看回读的价格。
+    expect(wrapper.find('[data-field]').exists()).toBe(false)
+    await expandRows(wrapper)
     expect(fieldValue(wrapper, 'input')).toBe('0.1234567890123')
     expect(Number(fieldValue(wrapper, 'output'))).toBe(0.000000125)
   })
@@ -160,6 +179,7 @@ describe('首页模型与价格编辑器', () => {
     ['vendor', '  ', '厂商必填'],
   ])('拒绝无效字段 %s=%s', async (field, value, error) => {
     const wrapper = await mountEditor()
+    await expandRows(wrapper)
     await wrapper.get(`[data-field="${field}"]`).setValue(value)
     await wrapper.get('[data-testid="save-models"]').trigger('click')
     await flushPromises()
@@ -170,6 +190,7 @@ describe('首页模型与价格编辑器', () => {
 
   it('拒绝超出有限数字范围的价格', async () => {
     const wrapper = await mountEditor()
+    await expandRows(wrapper)
     await wrapper.get('[data-field="input"]').setValue('1e309')
     await wrapper.get('[data-testid="save-models"]').trigger('click')
     await flushPromises()
@@ -254,11 +275,12 @@ describe('首页模型与价格编辑器', () => {
     await flushPromises()
     expect(getHomeModels).toHaveBeenCalledTimes(2)
     expect(wrapper.get('[data-testid="save-models"]').attributes('disabled')).toBeUndefined()
-    expect((wrapper.get('[data-field="name"]').element as HTMLInputElement).value).toBe('stored')
+    expect(wrapper.get('[data-testid="model-name"]').text()).toBe('stored')
   })
 
   it('保存失败保留编辑内容，重试保存成功且阻止重复请求', async () => {
     const wrapper = await mountEditor()
+    await expandRows(wrapper)
     await wrapper.get('[data-field="input"]').setValue('7.5')
     saveHomeModels.mockRejectedValueOnce(new Error('保存失败'))
     await wrapper.get('[data-testid="save-models"]').trigger('click')
@@ -294,6 +316,7 @@ describe('首页模型与价格编辑器', () => {
     const wrapper = await mountEditor([stored])
 
     expect(getHomeModelSystemPrices).not.toHaveBeenCalled()
+    await expandRows(wrapper)
     await wrapper.get('[data-field="vendor"]').setValue('自定义厂商')
     await wrapper.get('[data-testid="save-models"]').trigger('click')
     await flushPromises()
@@ -431,6 +454,8 @@ describe('首页模型与价格编辑器', () => {
     expect(getHomeModelSystemPrices).toHaveBeenCalledWith([
       { name: 'first', type: 'text' }, { name: 'custom', type: 'text' }, { name: 'picture', type: 'image' },
     ])
+    expect(rowNames(wrapper)).toEqual(['first', 'custom', 'picture', '未命名模型'])
+    await expandRows(wrapper)
     const rows = wrapper.findAll('[data-testid="model-row"]')
     expect(rows.map(row => fieldValue(row, 'name'))).toEqual(['first', 'custom', 'picture', ''])
     expect(fieldValue(rows[0], 'input')).toBe('0')
@@ -471,6 +496,7 @@ describe('首页模型与价格编辑器', () => {
   it('系统同步失败保留全部人工报价，允许再次同步', async () => {
     getHomeModelSystemPrices.mockRejectedValueOnce(new Error('系统定价读取失败'))
     const wrapper = await mountEditor([{ ...textModel(), cachedInput: 0.3, flexInput: 0 }])
+    await expandRows(wrapper)
     await wrapper.get('[data-field="input"]').setValue('8.25')
     await wrapper.get('[data-testid="sync-prices"]').trigger('click')
     await flushPromises()
@@ -518,6 +544,7 @@ describe('首页模型与价格编辑器', () => {
 
     request.resolve([systemTextPrice()])
     await flushPromises()
+    await expandRows(wrapper)
     expect(fieldValue(wrapper, 'input')).toBe('18')
     expect(getHomeModelSystemPrices).toHaveBeenCalledOnce()
     expect(saveHomeModels).not.toHaveBeenCalled()
@@ -585,9 +612,167 @@ describe('首页模型与价格编辑器', () => {
     await flushPromises()
 
     expect(wrapper.get('[role="alert"]').text()).toContain('系统价格响应格式异常')
+    await expandRows(wrapper)
     const rows = wrapper.findAll('[data-testid="model-row"]')
     expect(rows.map(row => fieldValue(row, 'input'))).toEqual(['1', '1'])
     expect(rows.map(row => fieldValue(row, 'output'))).toEqual(['2', '2'])
     expect(saveHomeModels).not.toHaveBeenCalled()
+  })
+
+  it('列表默认只显示模型名称、厂商和类别，点击编辑展开价格，收起后保留修改', async () => {
+    const wrapper = await mountEditor([
+      textModel('gpt-flagship'),
+      { name: 'image-pro', vendor: 'GEMINI', type: 'image', resolutionPrices: { '1K': 1, '2K': 2, '4K': 3 } },
+    ])
+    const rows = wrapper.findAll('[data-testid="model-row"]')
+
+    expect(wrapper.find('[data-field]').exists()).toBe(false)
+    expect(rowNames(wrapper)).toEqual(['gpt-flagship', 'image-pro'])
+    expect(rows.map(row => row.get('[data-testid="model-vendor"]').text())).toEqual(['OpenAI', 'GEMINI'])
+    expect(rows.map(row => row.get('[data-testid="model-type"]').text())).toEqual(['文本模型', '图片模型'])
+
+    const edit = rows[1].get('[data-testid="edit-model"]')
+    expect(edit.attributes('aria-expanded')).toBe('false')
+    await edit.trigger('click')
+    expect(edit.attributes('aria-expanded')).toBe('true')
+    expect(edit.text()).toBe('收起')
+    expect(rows[0].find('[data-field]').exists()).toBe(false)
+    expect(rows[1].text()).toContain('USD / 张')
+    await rows[1].get('[data-field="2K"]').setValue('2.5')
+
+    await edit.trigger('click')
+    expect(rows[1].find('[data-field]').exists()).toBe(false)
+    await edit.trigger('click')
+    expect(fieldValue(rows[1], '2K')).toBe('2.5')
+
+    await wrapper.get('[data-testid="save-models"]').trigger('click')
+    await flushPromises()
+    expect(saveHomeModels).toHaveBeenCalledWith([
+      textModel('gpt-flagship'),
+      { name: 'image-pro', vendor: 'GEMINI', type: 'image', resolutionPrices: { '1K': 1, '2K': 2.5, '4K': 3 } },
+    ])
+    expect(wrapper.find('[data-field]').exists()).toBe(false)
+  })
+
+  it('行内同步只查询当前模型并用系统报价覆盖其价格，其他模型保持不变', async () => {
+    getHomeModelSystemPrices.mockResolvedValueOnce([systemTextPrice('two')])
+    const wrapper = await mountEditor([textModel('one'), textModel('two')])
+    const rows = wrapper.findAll('[data-testid="model-row"]')
+
+    await rows[1].get('[data-testid="sync-model"]').trigger('click')
+    await flushPromises()
+
+    expect(getHomeModelSystemPrices).toHaveBeenCalledOnce()
+    expect(getHomeModelSystemPrices).toHaveBeenCalledWith([{ name: 'two', type: 'text' }])
+    expect(rows[1].get('[data-testid="price-status"]').text()).toContain('已同步系统价格')
+    expect(rows[0].find('[data-testid="price-status"]').exists()).toBe(false)
+    expect(saveHomeModels).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="save-models"]').trigger('click')
+    await flushPromises()
+    expect(saveHomeModels).toHaveBeenCalledWith([
+      textModel('one'),
+      { ...textModel('two'), input: 5, output: 30, cachedInput: 0.5, flexInput: 2.5 },
+    ])
+  })
+
+  it('行内同步未匹配时保留原价格，未填写名称的模型不能同步', async () => {
+    const wrapper = await mountEditor([textModel('custom')])
+    await wrapper.get('[data-testid="sync-model"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="price-status"]').text()).toMatch(/未找到|未匹配/)
+    await expandRows(wrapper)
+    expect(fieldValue(wrapper, 'input')).toBe('1')
+    expect(fieldValue(wrapper, 'output')).toBe('2')
+
+    await wrapper.get('[data-testid="add-text"]').trigger('click')
+    const added = wrapper.findAll('[data-testid="model-row"]')[1]
+    expect(added.get('[data-testid="sync-model"]').attributes('disabled')).toBeDefined()
+    await added.get('[data-field="name"]').setValue('gpt-test')
+    await flushPromises()
+    expect(added.get('[data-testid="sync-model"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('保存会等待行内同步完成，提交同步后的价格', async () => {
+    const request = pendingPrices()
+    getHomeModelSystemPrices.mockReturnValueOnce(request.promise)
+    const wrapper = await mountEditor([textModel('gpt-test')])
+    await wrapper.get('[data-testid="sync-model"]').trigger('click')
+    expect(wrapper.get('[data-testid="sync-model"]').text()).toBe('同步中…')
+    await wrapper.get('[data-testid="save-models"]').trigger('click')
+
+    expect(saveHomeModels).not.toHaveBeenCalled()
+    request.resolve([systemTextPrice('gpt-test', { input: 4, output: 16 })])
+    await flushPromises()
+    expect(saveHomeModels).toHaveBeenCalledWith([{ ...textModel('gpt-test'), input: 4, output: 16, cachedInput: 0.5, flexInput: 2.5 }])
+  })
+
+  it('新增模型自动展开编辑区，置顶后按新顺序保存', async () => {
+    getHomeModelSystemPrices.mockResolvedValueOnce([systemTextPrice('gpt-new')])
+    const wrapper = await mountEditor([textModel('one'), textModel('two')])
+    await wrapper.get('[data-testid="add-text"]').trigger('click')
+    const added = wrapper.findAll('[data-testid="model-row"]')[2]
+    expect(added.find('[data-testid="model-editor"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid="model-editor"]')).toHaveLength(1)
+    await added.get('[data-field="name"]').setValue('gpt-new')
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="move-top"]')[0].attributes('disabled')).toBeDefined()
+    await added.get('[data-testid="move-top"]').trigger('click')
+    expect(rowNames(wrapper)).toEqual(['gpt-new', 'one', 'two'])
+    expect(wrapper.findAll('[data-testid="model-row"]')[0].find('[data-testid="model-editor"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="save-models"]').trigger('click')
+    await flushPromises()
+    expect(saveHomeModels).toHaveBeenCalledWith([
+      { ...textModel('gpt-new'), input: 5, output: 30, cachedInput: 0.5, flexInput: 2.5 },
+      textModel('one'),
+      textModel('two'),
+    ])
+  })
+
+  it('拖拽手柄排序后按新顺序保存，保存或同步期间禁止拖拽', async () => {
+    const wrapper = await mountEditor([textModel('one'), textModel('two'), textModel('three')])
+    const draggable = wrapper.findComponent(VueDraggable)
+    expect(draggable.props('handle')).toBe('.home-model-drag-handle')
+    expect(wrapper.findAll('[data-testid="drag-handle"]').every(node => node.classes().includes('home-model-drag-handle'))).toBe(true)
+    expect(draggable.props('disabled')).toBe(false)
+
+    const list = draggable.props('modelValue') as unknown[]
+    draggable.vm.$emit('update:modelValue', [list[2], list[0], list[1]])
+    draggable.vm.$emit('end')
+    await flushPromises()
+    expect(rowNames(wrapper)).toEqual(['three', 'one', 'two'])
+    expect(wrapper.findAll('[data-testid="model-row"]').map(row => row.get('legend').text())).toEqual([
+      '第 1 个模型：three', '第 2 个模型：one', '第 3 个模型：two',
+    ])
+
+    let resolveSave!: (models: HomeModel[]) => void
+    saveHomeModels.mockImplementationOnce(() => new Promise<HomeModel[]>(resolve => { resolveSave = resolve }))
+    await wrapper.get('[data-testid="save-models"]').trigger('click')
+    await flushPromises()
+    expect(draggable.props('disabled')).toBe(true)
+    expect(saveHomeModels).toHaveBeenCalledWith([textModel('three'), textModel('one'), textModel('two')])
+    resolveSave([textModel('three'), textModel('one'), textModel('two')])
+    await flushPromises()
+    expect(draggable.props('disabled')).toBe(false)
+  })
+
+  it('保存校验失败时自动展开出错的模型', async () => {
+    const wrapper = await mountEditor([textModel('one'), textModel('two')])
+    const rows = wrapper.findAll('[data-testid="model-row"]')
+    await rows[1].get('[data-testid="edit-model"]').trigger('click')
+    await rows[1].get('[data-field="output"]').setValue('-1')
+    await rows[1].get('[data-testid="edit-model"]').trigger('click')
+    expect(wrapper.find('[data-testid="model-editor"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="save-models"]').trigger('click')
+    await flushPromises()
+    expect(saveHomeModels).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="alert"]').text()).toContain('第 2 个模型：输出价格必须是大于或等于 0 的有效数字')
+    expect(rows[0].find('[data-testid="model-editor"]').exists()).toBe(false)
+    expect(rows[1].find('[data-testid="model-editor"]').exists()).toBe(true)
+    expect(fieldValue(rows[1], 'output')).toBe('-1')
   })
 })

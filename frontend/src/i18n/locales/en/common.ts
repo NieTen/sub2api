@@ -218,6 +218,8 @@ export default {
     contentModeration: 'Content Moderation',
     promptAudit: 'Prompt Audit',
     auditLogs: 'Audit Logs',
+    communicationCenter: 'Communication',
+    subscriptionAndCodes: 'Subscriptions & Codes',
   },
 
   // Auth
